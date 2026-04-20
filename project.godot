@@ -11,8 +11,13 @@ config_version=5
 [application]
 
 config/name="QTE Duel"
+run/main_scene="uid://dok80kgheje6s"
 config/features=PackedStringArray("4.6", "GL Compatibility")
 config/icon="res://icon.svg"
+
+[autoload]
+
+Global="*uid://ckeqlawelp70l"
 
 [physics]
 

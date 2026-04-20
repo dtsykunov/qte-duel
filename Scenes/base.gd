@@ -1,23 +1,47 @@
 extends Node
 
 @export var timed_button_scene: PackedScene = load("res://Scenes/timed_button.tscn")
+@export var button_sequence_scene: PackedScene = load("res://Scenes/button_sequence.tscn")
 
-# Called when the node enters the scene tree for the first time.
+@onready var _score_label: Label = %ScoreLabel
+
+
 func _ready() -> void:
 	pass
 
 
 func _spawn_button() -> void:
-	var button := timed_button_scene.instantiate()
+	var button: TimedButton = timed_button_scene.instantiate()
 	button.expired.connect(_spawn_button)
+	button.hit.connect(_on_timed_button_hit)
 	%SpawnPoint.add_child(button)
+	button.start()
 
-# Called every frame. 'delta' is the elapsed time since the previous frame.
-func _process(delta: float) -> void:
-	pass
+
+func _spawn_sequence() -> void:
+	var sequence: ButtonSequence = button_sequence_scene.instantiate()
+	sequence.completed.connect(_on_sequence_completed.bind(sequence))
+	%SequenceContainer.add_child(sequence)
+	sequence.start()
 
 
 func _on_start_button_pressed() -> void:
-	$UI.hide()
+	%MainMenu.hide()
 	_spawn_button()
 
+
+func _on_start_seq_button_pressed() -> void:
+	%MainMenu.hide()
+	_spawn_sequence()
+
+
+func _on_timed_button_hit() -> void:
+	var new_score := Global.increase_score(1.0)
+	_score_label.text = str(new_score)
+
+
+func _on_sequence_completed(hits: int, _total: int, sequence: ButtonSequence) -> void:
+	var new_score := Global.increase_score(hits)
+	_score_label.text = str(new_score)
+	sequence.queue_free()
+	_spawn_sequence()

@@ -11,30 +11,61 @@ script = ExtResource("1_31hd7")
 unique_name_in_owner = true
 position = Vector2(578, 342)
 
+[node name="SequenceContainer" type="CenterContainer" parent="Game" unique_id=312847561]
+unique_name_in_owner = true
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
 [node name="UI" type="CanvasLayer" parent="." unique_id=322039147]
 layer = 2
 
-[node name="CenterContainer" type="CenterContainer" parent="UI" unique_id=1294402015]
+[node name="MainMenu" type="Control" parent="UI" unique_id=714450647]
+unique_name_in_owner = true
+layout_mode = 3
+anchors_preset = 0
+offset_right = 40.0
+offset_bottom = 40.0
+
+[node name="CenterContainer" type="CenterContainer" parent="UI/MainMenu" unique_id=1294402015]
+layout_mode = 1
 anchors_preset = 8
 anchor_left = 0.5
 anchor_top = 0.5
 anchor_right = 0.5
 anchor_bottom = 0.5
-offset_left = -125.0
-offset_top = -50.0
-offset_right = 125.0
-offset_bottom = 50.0
+offset_left = 431.0
+offset_top = 254.0
+offset_right = 681.0
+offset_bottom = 354.0
 grow_horizontal = 2
 grow_vertical = 2
 size_flags_horizontal = 4
 size_flags_vertical = 4
 
-[node name="VBoxContainer" type="VBoxContainer" parent="UI/CenterContainer" unique_id=1915717982]
+[node name="VBoxContainer" type="VBoxContainer" parent="UI/MainMenu/CenterContainer" unique_id=1915717982]
 custom_minimum_size = Vector2(250, 100)
 layout_mode = 2
 
-[node name="StartButton" type="Button" parent="UI/CenterContainer/VBoxContainer" unique_id=707515749]
+[node name="StartButton" type="Button" parent="UI/MainMenu/CenterContainer/VBoxContainer" unique_id=707515749]
 layout_mode = 2
 text = "Start"
 
-[connection signal="pressed" from="UI/CenterContainer/VBoxContainer/StartButton" to="." method="_on_start_button_pressed"]
+[node name="StartSeqButton" type="Button" parent="UI/MainMenu/CenterContainer/VBoxContainer" unique_id=1194707757]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Start Sequence"
+
+[node name="ScoreLabel" type="Label" parent="UI" unique_id=250573703]
+unique_name_in_owner = true
+offset_left = 25.0
+offset_top = 14.0
+offset_right = 65.0
+offset_bottom = 37.0
+theme_override_font_sizes/font_size = 50
+text = "0"
+
+[connection signal="pressed" from="UI/MainMenu/CenterContainer/VBoxContainer/StartButton" to="." method="_on_start_button_pressed"]
+[connection signal="pressed" from="UI/MainMenu/CenterContainer/VBoxContainer/StartSeqButton" to="." method="_on_start_seq_button_pressed"]
