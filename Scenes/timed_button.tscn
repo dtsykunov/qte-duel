@@ -21,6 +21,7 @@ one_shot = true
 
 [node name="DeadTimer" type="Timer" parent="." unique_id=124211987]
 unique_name_in_owner = true
+wait_time = 0.5
 one_shot = true
 
 [connection signal="timeout" from="AnticipateTimer" to="." method="_on_anticipate_timer_timeout"]
