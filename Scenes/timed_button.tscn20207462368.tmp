@@ -1,0 +1,27 @@
+[gd_scene format=3 uid="uid://cwiboub7jsn45"]
+
+[ext_resource type="Script" uid="uid://bxrb0o6eqh60w" path="res://Scenes/timed_button.gd" id="1_hsybk"]
+[ext_resource type="Texture2D" uid="uid://bpym14svm17ti" path="res://Assets/Images/vector_whiteIcons.svg" id="1_ibhhl"]
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_hsybk"]
+atlas = ExtResource("1_ibhhl")
+region = Rect2(212, 0, 56, 68)
+
+[node name="Node2D" type="Node2D" unique_id=359769950]
+position = Vector2(489, 227)
+script = ExtResource("1_hsybk")
+
+[node name="Sprite2D" type="Sprite2D" parent="." unique_id=389809570]
+texture = SubResource("AtlasTexture_hsybk")
+
+[node name="AnticipateTimer" type="Timer" parent="." unique_id=1861967867]
+unique_name_in_owner = true
+wait_time = 3.0
+one_shot = true
+autostart = true
+
+[node name="PressTimer" type="Timer" parent="." unique_id=2052075884]
+unique_name_in_owner = true
+
+[connection signal="timeout" from="AnticipateTimer" to="." method="_on_anticipate_timer_timeout"]
+[connection signal="timeout" from="PressTimer" to="." method="_on_press_timer_timeout"]

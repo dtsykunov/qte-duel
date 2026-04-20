@@ -1,0 +1,40 @@
+[gd_scene format=3 uid="uid://dok80kgheje6s"]
+
+[ext_resource type="Script" uid="uid://ij48gjaexvop" path="res://Scenes/base.gd" id="1_31hd7"]
+
+[node name="Base" type="Node" unique_id=596935415]
+script = ExtResource("1_31hd7")
+
+[node name="Game" type="CanvasLayer" parent="." unique_id=1665388916]
+
+[node name="SpawnPoint" type="Marker2D" parent="Game" unique_id=260814819]
+unique_name_in_owner = true
+position = Vector2(578, 342)
+
+[node name="UI" type="CanvasLayer" parent="." unique_id=322039147]
+layer = 2
+
+[node name="CenterContainer" type="CenterContainer" parent="UI" unique_id=1294402015]
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -125.0
+offset_top = -50.0
+offset_right = 125.0
+offset_bottom = 50.0
+grow_horizontal = 2
+grow_vertical = 2
+size_flags_horizontal = 4
+size_flags_vertical = 4
+
+[node name="VBoxContainer" type="VBoxContainer" parent="UI/CenterContainer" unique_id=1915717982]
+custom_minimum_size = Vector2(250, 100)
+layout_mode = 2
+
+[node name="StartButton" type="Button" parent="UI/CenterContainer/VBoxContainer" unique_id=707515749]
+layout_mode = 2
+text = "Start"
+
+[connection signal="pressed" from="UI/CenterContainer/VBoxContainer/StartButton" to="." method="_on_start_button_pressed"]

@@ -1,0 +1,7 @@
+[gd_resource type="AtlasTexture" format=3 uid="uid://c2a6j0pbsf8ic"]
+
+[ext_resource type="Texture2D" uid="uid://bpym14svm17ti" path="res://Assets/Images/vector_whiteIcons.svg" id="1_gxawk"]
+
+[resource]
+atlas = ExtResource("1_gxawk")
+region = Rect2(312, 0, 56, 68)
