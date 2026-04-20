@@ -73,11 +73,12 @@ func _on_miss() -> void:
 
 
 func _resolve(color: Color) -> void:
+	_started = false
+	_active = false
 	_anticipate_timer.stop()
 	_press_timer.stop()
 	_anticipate_tween.stop()
 	modulate = color
-	_active = false
 	_dead_timer.start()
 	deactivated.emit()
 
@@ -90,6 +91,7 @@ func _on_anticipate_timer_timeout() -> void:
 
 
 func _on_press_timer_timeout() -> void:
+	_started = false
 	_active = false
 	_dead_timer.start()
 	deactivated.emit()
