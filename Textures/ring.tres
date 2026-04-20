@@ -1,0 +1,7 @@
+[gd_resource type="AtlasTexture" format=3 uid="uid://bwl4r4rv3gabl"]
+
+[ext_resource type="Texture2D" uid="uid://cr2g7jrnx4nmy" path="res://Assets/Images/crosshairs_vector_white.svg" id="1_l8i3r"]
+
+[resource]
+atlas = ExtResource("1_l8i3r")
+region = Rect2(1050, 710, 121, 121)

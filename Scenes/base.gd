@@ -35,13 +35,13 @@ func _on_start_seq_button_pressed() -> void:
 	_spawn_sequence()
 
 
-func _on_timed_button_hit() -> void:
-	var new_score := Global.increase_score(1.0)
+func _on_timed_button_hit(score: float) -> void:
+	var new_score := Global.increase_score(score)
 	_score_label.text = str(new_score)
 
 
-func _on_sequence_completed(hits: int, _total: int, sequence: ButtonSequence) -> void:
-	var new_score := Global.increase_score(hits)
+func _on_sequence_completed(score: float, _total: int, sequence: ButtonSequence) -> void:
+	var new_score := Global.increase_score(score)
 	_score_label.text = str(new_score)
 	sequence.queue_free()
 	_spawn_sequence()

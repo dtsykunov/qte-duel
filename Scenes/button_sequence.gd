@@ -1,14 +1,14 @@
 class_name ButtonSequence
 extends HBoxContainer
 
-signal completed(hits: int, total: int)
+signal completed(score: float, total: int)
 
 @export var timed_button_scene: PackedScene = load("res://Scenes/timed_button.tscn")
 @export var length: int = 4
 
 var _buttons: Array[TimedButton] = []
 var _current_index: int = 0
-var _hits: int = 0
+var _score: float = 0.0
 
 
 func _ready() -> void:
@@ -23,17 +23,17 @@ func _ready() -> void:
 
 func start() -> void:
 	_current_index = 0
-	_hits = 0
+	_score = 0.0
 	_buttons[0].start()
 
 
-func _on_button_hit() -> void:
-	_hits += 1
+func _on_button_hit(score: float) -> void:
+	_score += score
 
 
 func _advance() -> void:
 	_current_index += 1
 	if _current_index >= _buttons.size():
-		completed.emit(_hits, length)
+		completed.emit(_score, length)
 	else:
 		_buttons[_current_index].start()

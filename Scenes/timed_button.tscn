@@ -1,14 +1,39 @@
 [gd_scene format=3 uid="uid://cwiboub7jsn45"]
 
 [ext_resource type="Script" uid="uid://bxrb0o6eqh60w" path="res://Scenes/timed_button.gd" id="1_hsybk"]
+[ext_resource type="Texture2D" uid="uid://ce448rbx81dhv" path="res://Textures/up_arrow.tres" id="2_hsybk"]
+[ext_resource type="Texture2D" uid="uid://bwl4r4rv3gabl" path="res://Textures/ring.tres" id="3_6113s"]
 
-[node name="TimedButton" type="TextureRect" unique_id=359769950]
-custom_minimum_size = Vector2(96, 96)
-stretch_mode = 5
+[node name="TimedButton" type="Control" unique_id=359769950]
+custom_minimum_size = Vector2(128, 128)
+layout_mode = 3
+anchors_preset = 0
 script = ExtResource("1_hsybk")
+
+[node name="ArrowRect" type="TextureRect" parent="." unique_id=389809570]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+texture = ExtResource("2_hsybk")
+stretch_mode = 3
+
+[node name="RingRect" type="TextureRect" parent="." unique_id=1560679930]
+layout_mode = 0
+offset_left = 3.0
+offset_top = 3.0
+offset_right = 124.0
+offset_bottom = 124.0
+pivot_offset = Vector2(60.5, 60.5)
+mouse_filter = 2
+texture = ExtResource("3_6113s")
+stretch_mode = 3
 
 [node name="AnticipateTimer" type="Timer" parent="." unique_id=1861967867]
 unique_name_in_owner = true
+wait_time = 0.5
 one_shot = true
 
 [node name="PressTimer" type="Timer" parent="." unique_id=2052075884]
