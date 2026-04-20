@@ -1,7 +1,9 @@
 [gd_scene format=3 uid="uid://wnfrt033pd3p"]
 
 [ext_resource type="Script" uid="uid://dkv0d3lbqh5r2" path="res://Scenes/button_sequence.gd" id="1_abm28"]
+[ext_resource type="PackedScene" path="res://Scenes/hold_button.tscn" id="2_abm28"]
 
 [node name="ButtonSequence" type="HBoxContainer" unique_id=165196215]
-script = ExtResource("1_abm28")
 theme_override_constants/separation = 8
+script = ExtResource("1_abm28")
+button_scene = ExtResource("2_abm28")

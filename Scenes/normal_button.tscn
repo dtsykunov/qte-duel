@@ -1,0 +1,25 @@
+[gd_scene format=3 uid="uid://ccas6g74p3ynx"]
+
+[ext_resource type="Script" uid="uid://dtjukd2hdlweq" path="res://Scenes/normal_button.gd" id="1_nrmbtn"]
+[ext_resource type="Texture2D" uid="uid://ce448rbx81dhv" path="res://Textures/up_arrow.tres" id="2_nrmbtn"]
+
+[node name="NormalButton" type="Control" unique_id=100000001]
+custom_minimum_size = Vector2(128, 128)
+layout_mode = 3
+anchors_preset = 0
+script = ExtResource("1_nrmbtn")
+
+[node name="ArrowRect" type="TextureRect" parent="." unique_id=100000002]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+texture = ExtResource("2_nrmbtn")
+stretch_mode = 3
+
+[node name="DeadTimer" type="Timer" parent="." unique_id=100000003]
+unique_name_in_owner = true
+wait_time = 0.001
+one_shot = true

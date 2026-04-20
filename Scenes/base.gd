@@ -11,7 +11,7 @@ func _ready() -> void:
 
 
 func _spawn_button() -> void:
-	var button: TimedButton = timed_button_scene.instantiate()
+	var button: QteButton = timed_button_scene.instantiate()
 	button.expired.connect(_spawn_button)
 	button.hit.connect(_on_timed_button_hit)
 	%SpawnPoint.add_child(button)
