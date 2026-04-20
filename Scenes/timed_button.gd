@@ -30,13 +30,13 @@ var _selected_arrow: Dictionary
 var _active: bool = false
 var _started: bool = false
 var _anticipate_tween: Tween
-var _press_ring: TextureRect
+var _press_ring_tween: Tween
 
 @onready var _anticipate_timer: Timer = %AnticipateTimer
 @onready var _press_timer: Timer = %PressTimer
 @onready var _dead_timer: Timer = %DeadTimer
 @onready var _arrow_rect: TextureRect = $ArrowRect
-@onready var _ring_rect: TextureRect = $RingRect
+@onready var _press_ring: TextureRect = $PressRingRect
 
 
 func _ready() -> void:
@@ -80,22 +80,19 @@ func _calculate_score() -> float:
 	return 1.0 - (dist - PERFECT_DELTA) / (0.5 - PERFECT_DELTA)
 
 
-func _spawn_press_ring() -> void:
-	_press_ring = TextureRect.new()
-	_press_ring.texture = _ring_rect.texture
-	_press_ring.expand_mode = _ring_rect.expand_mode
-	_press_ring.stretch_mode = _ring_rect.stretch_mode
-	_press_ring.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_press_ring.position = _ring_rect.position
-	_press_ring.size = _ring_rect.size
-	_press_ring.pivot_offset = _ring_rect.size / 2.0
+func _show_press_ring() -> void:
 	_press_ring.scale = Vector2(2.0, 2.0)
-	add_child(_press_ring)
-	# Place behind the static ring so the target is always visible on top.
-	move_child(_press_ring, _ring_rect.get_index())
+	_press_ring.visible = true
+	_press_ring_tween = get_tree().create_tween()
+	_press_ring_tween.tween_property(_press_ring, "scale", Vector2.ZERO, _press_timer.wait_time)
 
-	var tween := get_tree().create_tween()
-	tween.tween_property(_press_ring, "scale", Vector2.ZERO, _press_timer.wait_time)
+
+func _hide_press_ring() -> void:
+	if _press_ring_tween:
+		_press_ring_tween.kill()
+		_press_ring_tween = null
+	_press_ring.scale = Vector2(2.0, 2.0)
+	_press_ring.visible = false
 
 
 func _on_hit() -> void:
@@ -113,10 +110,8 @@ func _resolve(color: Color) -> void:
 	_active = false
 	_anticipate_timer.stop()
 	_press_timer.stop()
-	_anticipate_tween.stop()
-	if _press_ring:
-		_press_ring.queue_free()
-		_press_ring = null
+	_anticipate_tween.kill()
+	_hide_press_ring()
 	modulate = color
 	_dead_timer.start()
 	deactivated.emit()
@@ -126,16 +121,16 @@ func _on_anticipate_timer_timeout() -> void:
 	modulate = Color.GREEN
 	_active = true
 	_press_timer.start()
-	_spawn_press_ring()
+	_show_press_ring()
 	activated.emit()
 
 
 func _on_press_timer_timeout() -> void:
 	_started = false
 	_active = false
-	if _press_ring:
-		_press_ring.queue_free()
-		_press_ring = null
+	_anticipate_tween.kill()
+	_hide_press_ring()
+	modulate = Color.RED
 	_dead_timer.start()
 	deactivated.emit()
 

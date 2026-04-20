@@ -20,6 +20,19 @@ grow_vertical = 2
 texture = ExtResource("2_hsybk")
 stretch_mode = 3
 
+[node name="PressRingRect" type="TextureRect" parent="." unique_id=748293016]
+visible = false
+layout_mode = 0
+offset_left = 3.0
+offset_top = 3.0
+offset_right = 124.0
+offset_bottom = 124.0
+scale = Vector2(2, 2)
+pivot_offset = Vector2(60.5, 60.5)
+mouse_filter = 2
+texture = ExtResource("3_6113s")
+stretch_mode = 3
+
 [node name="RingRect" type="TextureRect" parent="." unique_id=1560679930]
 layout_mode = 0
 offset_left = 3.0
