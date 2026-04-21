@@ -35,9 +35,9 @@ func _input(event: InputEvent) -> void:
 		return
 	_leaving = true
 	if NetworkManager.is_online():
-		# Best-effort notify; peer will also detect drop via peer_disconnected.
+		# Best-effort notify; peer will also detect the drop via peer_disconnected signal.
 		_rpc_opponent_left.rpc()
-		await get_tree().process_frame  # give ENet one frame to flush the packet
+		await get_tree().process_frame  # give WebRTC one frame to flush the packet
 	_return_to_menu()
 
 
@@ -143,6 +143,7 @@ func _on_network_waiting_for_peer() -> void:
 
 func _on_network_peer_connected() -> void:
 	_show_online_status("Connected! Starting game...")
+	# Only the host picks the seed and broadcasts it; call_local means host runs it too.
 	if NetworkManager.local_player_id == 0:
 		_rpc_start_game.rpc(randi())
 
@@ -154,14 +155,13 @@ func _on_network_connection_failed() -> void:
 # ── Disconnection ──────────────────────────────────────────────────────────────
 
 func _on_network_peer_disconnected() -> void:
-	# Fires when ENet detects the peer is gone (crash, closed app, lost internet).
+	# Fires when WebRTC detects the peer is gone (crash, closed app, lost connection).
 	_handle_disconnect("Opponent disconnected.")
 
 
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_opponent_left() -> void:
-	# Fires when the peer presses ESC intentionally — arrives faster than the
-	# ENet timeout, so the message is more specific.
+	# Intentional ESC — arrives before the WebRTC timeout, so the message is more specific.
 	_handle_disconnect("Opponent left the game.")
 
 
@@ -212,6 +212,8 @@ func _spawn_online_sequences(game_seed: int) -> void:
 	my_container.add_child(_online_local_seq)
 	_online_local_seq.start()
 
+	# Ghost uses the same seed so it generates the identical button layout,
+	# but input_device=-1 means it never reads keyboard — driven by RPCs instead.
 	_online_ghost_seq = _make_sequence(opp_id, -1, game_seed, true)
 	_online_ghost_seq.completed.connect(_on_online_ghost_completed.bind(_online_ghost_seq))
 	ghost_container.add_child(_online_ghost_seq)
@@ -234,12 +236,15 @@ func _on_online_local_button_resolved(_index: int, was_hit: bool, score: float) 
 	var my_id := NetworkManager.local_player_id
 	var new_score := Global.increase_score(score, my_id)
 	_score_label_for(my_id).text = str(new_score)
+	# Tell the opponent how our button resolved so they can advance their ghost sequence.
 	_rpc_ghost_resolve.rpc(was_hit, score)
 
 
 func _on_online_local_completed(_score: float, _total: int, seq: ButtonSequence) -> void:
 	seq.queue_free()
 	_online_local_seq = null
+	# Pick a new seed locally and sync it; both sides must use the same seed
+	# so the next sequence is identical on both machines.
 	var new_seed := randi()
 	_rpc_respawn_ghost.rpc(new_seed)
 	_respawn_local_sequence(new_seed)
