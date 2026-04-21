@@ -23,6 +23,11 @@ TABLE OF CONTENTS
   8. Seeded Randomness: Guaranteeing Identical Sequences
   9. Score Tracking
   10. Limitations and What "Basic" Means Here
+  11. Disconnection Handling
+  12. Web Export: Why ENet Doesn't Work in a Browser, and What Does
+  13. STUN, Signaling, and TURN — What Is Each One, and Are They the Same?
+  14. Is WebRTC Multiplayer Exclusive to Browsers?
+  15. Can I Host the Signaling Server on Serverless Infrastructure?
 
 
 ================================================================================
@@ -1121,6 +1126,315 @@ The easiest route that avoids most of the above complexity:
 For a hobby project, Option C is usually the right first answer. Option B
 becomes relevant when you want a zero-install experience (share a link,
 open browser, play).
+
+================================================================================
+13. STUN, SIGNALING, AND TURN — WHAT IS EACH ONE, AND ARE THEY THE SAME?
+================================================================================
+
+No — they are three separate things that serve three separate roles. They all
+participate in establishing a WebRTC connection, which is why they get lumped
+together, but confusing them leads to misunderstanding what you need to host.
+
+
+THE PROBLEM WEBRTC IS SOLVING
+
+  Two players want to connect directly to each other, but each is hidden behind
+  a home router doing NAT (Network Address Translation). NAT is why your PC has
+  a local IP like 192.168.1.5 but the internet sees a completely different IP
+  belonging to your router. Players don't know their own public IP, and even
+  if they did, their routers might block incoming connections from strangers.
+
+  Three tools each solve one piece of this puzzle.
+
+
+STUN SERVER — "What is my public IP?"
+
+  Your machine knows its local IP (e.g. 192.168.1.5) but doesn't know what IP
+  the outside world sees you as. A STUN (Session Traversal Utilities for NAT)
+  server is a tiny public service you send a UDP packet to. It looks at where
+  the packet came from, and replies: "you appear to be at 85.112.44.201:54321".
+  That's literally all it does — one question, one answer, connection closed.
+
+  You do NOT host a STUN server yourself. Google and Cloudflare run free public
+  ones that anyone can point at:
+    stun.l.google.com:19302
+    stun.cloudflare.com:3478
+
+  You include one of these in your WebRTC configuration and it's handled
+  automatically. No infrastructure on your part.
+
+
+SIGNALING SERVER — "Here is my address — please forward it to my opponent"
+
+  Once each player knows their external IP and port (from STUN), they need to
+  send that information to each other. But they can't send it directly yet —
+  that's the whole problem they're trying to solve. They need a middleman.
+
+  The signaling server is that middleman. Both players connect to it via
+  WebSocket, and it relays their connection information back and forth:
+
+    ┌──────────┐   "my address is X"    ┌──────────────────┐
+    │ Player A │ ─────────────────────► │ Signaling Server │
+    │          │ ◄───────────────────── │ (you host this)  │
+    │          │   "player B's address  │                  │
+    │          │    is Y"               │                  │
+    └──────────┘                        │                  │
+                                        │                  │
+    ┌──────────┐   "my address is Y"    │                  │
+    │ Player B │ ─────────────────────► │                  │
+    │          │ ◄───────────────────── └──────────────────┘
+    │          │   "player A's address
+    │          │    is X"
+    └──────────┘
+          │                                      │
+          └──────────── Direct UDP ──────────────┘
+                   (WebRTC peer-to-peer,
+                    signaling server no longer involved)
+
+  The signaling server is involved ONLY during the handshake. Once both players
+  have each other's connection information and the direct link is established,
+  the signaling server plays no further role. All game data (RPCs, ghost
+  updates, scores) travels directly between the two peers.
+
+  This is the piece you host yourself — on Railway, Fly.io, etc. It is a small
+  WebSocket server, typically around 50 lines of Node.js or Python.
+
+  The information being exchanged has a specific format called SDP (Session
+  Description Protocol) and ICE candidates. You don't need to understand the
+  format — WebRTC generates and consumes it automatically. The signaling server
+  just forwards it without reading it.
+
+
+TURN SERVER — "I will relay all traffic because direct connection failed"
+
+  Sometimes two players are behind NATs so restrictive that even after
+  exchanging addresses via STUN and the signaling server, they still cannot
+  form a direct UDP connection. Certain corporate firewalls and mobile carrier
+  NATs fall into this category.
+
+  TURN (Traversal Using Relays around NAT) is a fallback relay. Instead of
+  a direct peer-to-peer connection, all game data routes through the TURN
+  server as a proxy:
+
+    Player A ──► TURN Server ──► Player B
+    Player A ◄── TURN Server ◄── Player B
+
+  Unlike STUN (which just tells you your IP and disconnects), TURN carries
+  actual game traffic for the entire session. This means it consumes real
+  bandwidth proportional to how much data your game sends, which is why TURN
+  servers cost money to run at scale.
+
+  For a hobby game, you can skip TURN entirely. Most home network connections
+  (broadband, Wi-Fi) will connect directly via STUN. You would only add TURN
+  if you find that a meaningful fraction of players can't connect, which
+  typically means users behind corporate or university firewalls.
+
+  Free/cheap TURN options if you ever need it: Metered.ca, Twilio (paid),
+  or self-host coturn on a VPS.
+
+
+SUMMARY
+
+  ┌─────────────────┬────────────────────────────┬──────────────────────────┐
+  │                 │ What it does               │ Who hosts it             │
+  ├─────────────────┼────────────────────────────┼──────────────────────────┤
+  │ STUN server     │ Tells you your public IP   │ Google/Cloudflare (free) │
+  │                 │ One-shot, then done        │ You don't host this      │
+  ├─────────────────┼────────────────────────────┼──────────────────────────┤
+  │ Signaling server│ Relays handshake info      │ You host this            │
+  │                 │ between players            │ ~50 lines of code        │
+  │                 │ Done after connection forms│ Railway/Fly.io free tier │
+  ├─────────────────┼────────────────────────────┼──────────────────────────┤
+  │ TURN server     │ Relays ALL game traffic    │ You host this (optional) │
+  │                 │ as a fallback if direct    │ Costs bandwidth          │
+  │                 │ connection fails           │ Skip for hobby projects  │
+  └─────────────────┴────────────────────────────┴──────────────────────────┘
+
+  Minimum required to ship WebRTC multiplayer:
+    STUN  → point at Google's free server, zero effort
+    Signaling → host your own, ~50 lines of code, Railway free tier
+    TURN  → skip unless you discover users can't connect
+
+
+================================================================================
+14. IS WEBRTC MULTIPLAYER EXCLUSIVE TO BROWSERS?
+================================================================================
+
+No. This is a common misconception.
+
+WebRTC works on all of Godot's target platforms: Windows, Linux, macOS,
+Android, iOS, and Web. Godot's WebRTCMultiplayerPeer class is not browser-
+exclusive.
+
+The reason WebRTC gets associated with browsers is that browsers REQUIRE it —
+ENet is unavailable there, so if you want browser multiplayer, WebRTC is your
+only real option. But that doesn't mean WebRTC is limited to browsers.
+
+THE CORRECT MENTAL MODEL OF EACH PROTOCOL:
+
+  ENet        — works everywhere EXCEPT browsers
+  WebRTC      — works everywhere INCLUDING browsers
+  WebSocket   — works everywhere, but needs one side to be a server process
+                (native build) rather than a browser tab
+
+WHAT THIS MEANS IN PRACTICE
+
+  If you implement WebRTC + a signaling server now, you get:
+    - Native Windows/Linux/Mac builds that work online               ✓
+    - A browser (HTML5) export that works online with the same code  ✓
+    - Android/iOS builds that work online                            ✓
+
+  If you stay with ENet:
+    - Native builds work                                             ✓
+    - Browser export does NOT work                                   ✗
+    - Migrating to WebRTC later requires rewriting NetworkManager.gd
+
+  The RPC code in base.gd does not care which transport is underneath.
+  _rpc_start_game, _rpc_ghost_resolve, _rpc_respawn_ghost — all of it works
+  unchanged regardless of whether the transport is ENet or WebRTC. The only
+  file that changes is NetworkManager.gd.
+
+THE ONE REAL COST OF WEBRTC ON NATIVE BUILDS
+
+  ENet on a LAN needs nothing: one player clicks Start Server, the other types
+  an IP, done.
+
+  WebRTC always needs the signaling server, even for two native clients sitting
+  on the same home network. The handshake mechanism is baked into the protocol.
+  You can't skip it. So even for a "quick LAN game", both machines must reach
+  your signaling server on the internet before they can connect to each other.
+
+  This is the reason ENet remains the better choice for native-only, LAN-
+  friendly games. For anything that needs to work in a browser, WebRTC is worth
+  the added infrastructure.
+
+
+================================================================================
+15. CAN I HOST THE SIGNALING SERVER ON SERVERLESS INFRASTRUCTURE?
+================================================================================
+
+This covers platforms like AWS Lambda, Cloudflare Workers, Yandex Cloud
+Functions, Google Cloud Functions, and similar "serverless" or "FaaS"
+(Function as a Service) offerings.
+
+The short answer: generally no — and understanding why reveals something
+fundamental about what serverless is and isn't good for.
+
+
+WHY SERVERLESS IS A BAD FIT
+
+  Serverless functions are built around one model:
+    Request arrives → function wakes up → produces a response → shuts down.
+
+  They are stateless and short-lived by design. Each invocation is independent
+  of every other invocation. There is no shared memory between them.
+
+  A signaling server needs to do something fundamentally different: hold TWO
+  WebSocket connections open simultaneously and forward messages between them.
+
+    Player A connects and waits.
+    Player B connects some time later.
+    The signaling server matches them.
+    Both exchange SDP info via the server.
+    Both connections close.
+
+  That requires three things serverless platforms actively work against:
+
+  1. LONG-LIVED CONNECTIONS
+     Serverless functions have execution time limits.
+     AWS Lambda: maximum 15 minutes.
+     Cloudflare Workers: 30 seconds of CPU time.
+     Yandex Functions: similar.
+     A player sitting in a lobby waiting for an opponent breaks all of these.
+
+  2. SHARED STATE BETWEEN CONNECTIONS
+     Player A's WebSocket connection is handled by one function instance.
+     Player B's connection arrives later, possibly on a completely different
+     instance. Those instances cannot see each other's memory. They don't know
+     about each other at all. The server cannot relay A's SDP to B because
+     B's instance doesn't know A exists.
+
+  3. IDLE CONNECTIONS COST MONEY
+     Serverless platforms bill per millisecond of execution. Holding a WebSocket
+     open while waiting for the second player burns execution time doing nothing.
+     A persistent server process sitting idle costs nothing.
+
+
+THE ONE EXCEPTION: CLOUDFLARE DURABLE OBJECTS
+
+  Cloudflare Workers has an add-on product called Durable Objects. A Durable
+  Object is a stateful actor — a single-threaded object that can:
+    - Hold WebSocket connections open
+    - Share memory between those connections
+    - Persist state across requests
+
+  Both players' WebSocket connections can be routed to the SAME Durable Object
+  instance. That instance holds both connections in memory simultaneously and
+  can forward messages from one to the other. This actually works for a
+  signaling server.
+
+  Cloudflare's free tier includes 100,000 Durable Object requests per day and
+  1 GB of storage — more than enough for a hobby game.
+
+  The catch: Durable Objects are significantly more complex than a 50-line
+  Node.js script. You need to understand Cloudflare Workers' execution model,
+  WebSocket hibernation, and the Durable Objects API. It is not a beginner-
+  friendly starting point.
+
+AWS API GATEWAY + LAMBDA (ALSO WORKS, ALSO COMPLEX)
+
+  AWS has a managed WebSocket service built into API Gateway. The architecture:
+    - API Gateway manages persistent WebSocket connections (assigns connection IDs)
+    - Lambda handles each incoming message
+    - DynamoDB stores which players are waiting and their connection IDs
+    - Lambda uses the API Gateway Management API to push messages to connections
+
+  This works. Player A connects → Lambda stores their connection ID. Player B
+  connects → Lambda finds A's connection ID in DynamoDB and forwards B's SDP
+  to A via the Management API, and vice versa.
+
+  But it involves four separate AWS services, requires IAM permissions to be
+  configured correctly, and costs money beyond the 12-month free trial. Not
+  worth it compared to a $0 container on Railway.
+
+
+WHAT ACTUALLY WORKS FOR FREE WITH MINIMAL EFFORT
+
+  The signaling server is a tiny always-on process. Platforms that run real
+  containers handle it trivially:
+
+  ┌──────────────┬───────────────────────────────────────────────────────────┐
+  │ Platform     │ Notes                                                     │
+  ├──────────────┼───────────────────────────────────────────────────────────┤
+  │ Railway.app  │ Free tier: 500 hours/month. Connect GitHub repo, deploy   │
+  │              │ on push. Easiest option. Always running within free hours. │
+  ├──────────────┼───────────────────────────────────────────────────────────┤
+  │ Render.com   │ Free tier for web services. Sleeps after 15 minutes of    │
+  │              │ inactivity — first player waits ~30s for cold start.      │
+  ├──────────────┼───────────────────────────────────────────────────────────┤
+  │ Fly.io       │ Free tier includes 3 small VMs. More control, slightly    │
+  │              │ more setup than Railway.                                  │
+  ├──────────────┼───────────────────────────────────────────────────────────┤
+  │ Glitch.com   │ Free, runs Node.js. Stays awake if pinged periodically.  │
+  ├──────────────┼───────────────────────────────────────────────────────────┤
+  │ Cloudflare   │ Works, free tier generous, but requires learning          │
+  │ Durable Obj. │ Cloudflare's specific APIs. Worth it if you're already    │
+  │              │ using Cloudflare for other things.                        │
+  └──────────────┴───────────────────────────────────────────────────────────┘
+
+  The Render.com sleep behaviour is worth understanding: when no player has
+  connected for 15 minutes, Render spins down the server to save resources.
+  The next player to open the game triggers a cold start (~30 seconds). For a
+  hobby project this is acceptable. For a game with a steady player base,
+  upgrade to a paid tier or use Railway which doesn't sleep.
+
+DECISION RULE
+
+  Use serverless?  → Only if you specifically want Cloudflare Durable Objects
+                     and are already comfortable with the Workers ecosystem.
+
+  Otherwise        → Railway free tier. Deploy a 50-line Node.js WebSocket
+                     server, connect your GitHub repo, done in 10 minutes.
 
 ================================================================================
 END OF DOCUMENT
