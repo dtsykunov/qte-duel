@@ -15,7 +15,6 @@ var local_player_id: int = -1
 var _ws: WebSocketPeer
 var _rtc: WebRTCPeerConnection
 var _mp: WebRTCMultiplayerPeer
-var _peer_emitted := false
 
 
 func is_online() -> bool:
@@ -29,7 +28,6 @@ func connect_to_signaling(url: String) -> Error:
 	if err != OK:
 		_ws = null
 		return err
-	_peer_emitted = false
 	set_process(true)
 	return OK
 
@@ -45,7 +43,6 @@ func close() -> void:
 		_mp = null
 	_rtc = null
 	local_player_id = -1
-	_peer_emitted = false
 
 
 func _process(_delta: float) -> void:
@@ -98,16 +95,17 @@ func _setup_rtc() -> void:
 	_rtc.initialize({"iceServers": STUN_SERVERS})
 	_rtc.session_description_created.connect(_on_sdp_created)
 	_rtc.ice_candidate_created.connect(_on_ice_candidate)
-	_rtc.connection_state_changed.connect(_on_rtc_state_changed)
 
 	_mp = WebRTCMultiplayerPeer.new()
 	if local_player_id == 0:
 		_mp.create_server()
 		_mp.add_peer(_rtc, CLIENT_PEER_ID)
 	else:
-		_mp.create_client(HOST_PEER_ID)
+		_mp.create_client(CLIENT_PEER_ID)
 		_mp.add_peer(_rtc, HOST_PEER_ID)
 	multiplayer.multiplayer_peer = _mp
+	multiplayer.peer_connected.connect(func(_id): peer_connected.emit())
+	multiplayer.peer_disconnected.connect(func(_id): peer_disconnected.emit())
 
 
 func _on_sdp_created(type: String, sdp: String) -> void:
@@ -117,18 +115,6 @@ func _on_sdp_created(type: String, sdp: String) -> void:
 
 func _on_ice_candidate(media: String, index: int, name: String) -> void:
 	_send_ws({"type": "candidate", "media": media, "index": index, "name": name})
-
-
-func _on_rtc_state_changed(state: int) -> void:
-	match state:
-		WebRTCPeerConnection.STATE_CONNECTED:
-			if not _peer_emitted:
-				_peer_emitted = true
-				peer_connected.emit()
-		WebRTCPeerConnection.STATE_DISCONNECTED, \
-		WebRTCPeerConnection.STATE_FAILED, \
-		WebRTCPeerConnection.STATE_CLOSED:
-			peer_disconnected.emit()
 
 
 func _send_ws(msg: Dictionary) -> void:
