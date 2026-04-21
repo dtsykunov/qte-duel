@@ -10,6 +10,7 @@ var button_scenes: Array[PackedScene] = [
 ]
 
 @export var length: int = 4
+@export var player_id: int = 0
 
 var _buttons: Array[QteButton] = []
 var _current_index: int = 0
@@ -21,6 +22,7 @@ func _ready() -> void:
 		var button_scene: PackedScene = button_scenes.pick_random()
 		var button: QteButton = button_scene.instantiate()
 		button.auto_free = false
+		button.player_id = player_id
 		button.hit.connect(_on_button_hit)
 		button.expired.connect(_advance)
 		add_child(button)

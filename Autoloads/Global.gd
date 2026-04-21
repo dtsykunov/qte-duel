@@ -1,13 +1,13 @@
 extends Node
 
-signal score_changed(new_score: float)
+signal score_changed(player_id: int, new_score: float)
 
-var score: float = 0.0
+var scores: Array[float] = [0.0, 0.0]
 
-func increase_score(amount: float) -> float:
-	score += amount
-	score_changed.emit(score)
-	return score
+func increase_score(amount: float, player_id: int = 0) -> float:
+	scores[player_id] += amount
+	score_changed.emit(player_id, scores[player_id])
+	return scores[player_id]
 
 func reset() -> void:
-	score = 0.0
+	scores = [0.0, 0.0]

@@ -14,6 +14,8 @@ signal expired
 	{ "action": "ui_right", "texture": preload("res://Textures/right_arrow.tres") },
 ]
 @export var auto_free: bool = true
+## 0 = keyboard, 1 = joypad
+@export var player_id: int = 0
 
 var _selected_arrow: Dictionary
 var _started: bool = false
@@ -46,6 +48,10 @@ func _on_started() -> void:
 
 func _input(event: InputEvent) -> void:
 	if not _started:
+		return
+	if player_id == 0 and not event is InputEventKey:
+		return
+	if player_id == 1 and not event is InputEventJoypadButton:
 		return
 	for arrow in arrows:
 		if event.is_action_pressed(arrow.action):
