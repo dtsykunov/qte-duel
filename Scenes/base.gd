@@ -14,6 +14,8 @@ extends Node
 
 var _online_local_seq: ButtonSequence
 var _online_ghost_seq: ButtonSequence
+# Prevents _handle_disconnect and _input ESC from racing each other.
+var _leaving: bool = false
 
 
 func _ready() -> void:
@@ -23,13 +25,19 @@ func _ready() -> void:
 	_online_status_label.hide()
 	_ip_line_edit.text_submitted.connect(func(_t): _on_connect_button_pressed())
 	NetworkManager.peer_connected.connect(_on_network_peer_connected)
+	NetworkManager.peer_disconnected.connect(_on_network_peer_disconnected)
 	NetworkManager.connection_failed.connect(_on_network_connection_failed)
 
 
 func _input(event: InputEvent) -> void:
-	if event.is_action("ui_cancel"):
-		Global.reset()
-		get_tree().reload_current_scene()
+	if not event.is_action_pressed("ui_cancel") or _leaving:
+		return
+	_leaving = true
+	if NetworkManager.is_online():
+		# Best-effort notify; peer will also detect drop via peer_disconnected.
+		_rpc_opponent_left.rpc()
+		await get_tree().process_frame  # give ENet one frame to flush the packet
+	_return_to_menu()
 
 
 # ── Single-player ──────────────────────────────────────────────────────────────
@@ -138,7 +146,6 @@ func _show_online_status(msg: String) -> void:
 
 func _on_network_peer_connected() -> void:
 	if NetworkManager.local_player_id == 0:
-		# Server: pick seed and start game on both machines.
 		_rpc_start_game.rpc(randi())
 	else:
 		_show_online_status("Connected! Starting game...")
@@ -146,6 +153,47 @@ func _on_network_peer_connected() -> void:
 
 func _on_network_connection_failed() -> void:
 	_show_online_status("Connection failed. Press ESC to return to menu.")
+
+
+# ── Disconnection ──────────────────────────────────────────────────────────────
+
+func _on_network_peer_disconnected() -> void:
+	# Fires when ENet detects the peer is gone (crash, closed app, lost internet).
+	_handle_disconnect("Opponent disconnected.")
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_opponent_left() -> void:
+	# Fires when the peer presses ESC intentionally — arrives faster than the
+	# ENet timeout, so the message is more specific.
+	_handle_disconnect("Opponent left the game.")
+
+
+func _handle_disconnect(message: String) -> void:
+	if _leaving:
+		return
+	_leaving = true
+
+	if _online_local_seq:
+		_online_local_seq.queue_free()
+		_online_local_seq = null
+	if _online_ghost_seq:
+		_online_ghost_seq.queue_free()
+		_online_ghost_seq = null
+
+	%MainMenu.show()
+	_show_online_status(message + "\nReturning to menu in 3 seconds...")
+
+	await get_tree().create_timer(3.0).timeout
+	if not is_inside_tree():
+		return
+	_return_to_menu()
+
+
+func _return_to_menu() -> void:
+	Global.reset()
+	NetworkManager.close()
+	get_tree().reload_current_scene()
 
 
 # ── Online game ────────────────────────────────────────────────────────────────

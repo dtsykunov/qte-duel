@@ -1,0 +1,1127 @@
+================================================================================
+  QTE DUEL — ONLINE MULTIPLAYER: A COMPLETE EXPLANATION
+================================================================================
+
+This document explains every part of the online multiplayer implementation from
+first principles. No prior knowledge of Godot networking is assumed.
+
+--------------------------------------------------------------------------------
+TABLE OF CONTENTS
+--------------------------------------------------------------------------------
+
+  1. The Problem: Two Computers, One Game
+  2. How Godot Networking Works (ENet, Peers, the Server/Client Model)
+  3. RPCs: Calling Functions Across the Network
+  4. File-by-File Walkthrough
+       4a. NetworkManager.gd  — the connection layer
+       4b. base_button.gd     — input filtering per player
+       4c. button_sequence.gd — seeded sequences and the ghost
+       4d. base.gd            — the game loop and RPC methods
+  5. The Full Connection Flow, Step by Step
+  6. The Full Gameplay Loop, Step by Step
+  7. The Ghost Sequence: Watching Your Opponent
+  8. Seeded Randomness: Guaranteeing Identical Sequences
+  9. Score Tracking
+  10. Limitations and What "Basic" Means Here
+
+
+================================================================================
+1. THE PROBLEM: TWO COMPUTERS, ONE GAME
+================================================================================
+
+When you play a game alone, everything is simple: one machine runs the code,
+reads your keyboard, and draws the result. When two machines are involved, you
+need to solve a hard problem: how do the two machines stay in sync?
+
+There are two extreme approaches:
+
+  APPROACH A — Share everything:
+    One machine (the "server") runs ALL the game logic. The other machine (the
+    "client") is basically just a camera and a keyboard: it sends key presses
+    to the server, the server decides what happens, and tells the client what
+    to draw.
+
+  APPROACH B — Share nothing:
+    Both machines run the exact same game independently, and only tell each
+    other the minimum: "I pressed UP", "I scored 3 points", etc.
+
+Real games use a mix. Our implementation leans heavily toward Approach B:
+each player runs their own button sequence on their own machine and only sends
+small messages ("I hit that button", "I got 0.8 score") to update the
+opponent's view.
+
+This is a good fit for QTE Duel because:
+  - Each player's input is private (you react to your own screen)
+  - Latency is less critical (a 50ms delay in seeing the opponent's result
+    doesn't affect your own gameplay)
+  - The logic is simple enough to run identically on both machines
+
+
+================================================================================
+2. HOW GODOT NETWORKING WORKS (ENET, PEERS, THE SERVER/CLIENT MODEL)
+================================================================================
+
+Godot uses a library called ENet (Ethernet Network Engine) for real-time
+multiplayer. ENet sends data over UDP — a fast, connectionless protocol —
+but adds reliability and ordering on top so packets don't get lost or arrive
+out of order (when you ask for it).
+
+KEY TERMS:
+
+  Peer        — Any machine participating in the network. In our 2-player game
+                there are exactly two peers.
+
+  Server      — The peer that "hosts" the connection. In Godot, the server
+                always has the special ID of 1. It waits for others to connect.
+
+  Client      — The peer that connects to the server. Godot assigns it a
+                random large ID (e.g. 1093428756).
+
+  Port        — A numbered "door" on a computer that a specific program
+                listens on. We use port 7777. Think of it like an apartment
+                number: the IP address is the building, the port is the flat.
+
+  Multiplayer Peer — Godot's internal object that manages the ENet connection.
+                     You create one and hand it to Godot's multiplayer system.
+
+
+HOW THE CONNECTION IS ESTABLISHED:
+
+  Server side:
+    var peer = ENetMultiplayerPeer.new()
+    peer.create_server(7777, 1)   # listen on port 7777, max 1 client
+    multiplayer.multiplayer_peer = peer
+
+  Client side:
+    var peer = ENetMultiplayerPeer.new()
+    peer.create_client("192.168.1.5", 7777)  # connect to that IP, that port
+    multiplayer.multiplayer_peer = peer
+
+  After this, Godot handles the handshake automatically. When the connection
+  is established, signals fire on both sides:
+    - On the server: multiplayer.peer_connected(client_id)
+    - On the client: multiplayer.connected_to_server()
+
+  If the client can't reach the server: multiplayer.connection_failed()
+
+
+PLAYER IDs — OURS VS GODOT'S:
+
+  Godot assigns peer IDs automatically (server=1, client=some big number).
+  We DON'T use Godot's IDs directly. Instead, we assign our own:
+
+    NetworkManager.local_player_id = 0   (for the server / host)
+    NetworkManager.local_player_id = 1   (for the client / joiner)
+
+  This is simpler and maps cleanly to our game logic (player 0 vs player 1,
+  which score slot to use, which sequence container to draw in, etc.).
+
+
+================================================================================
+3. RPCS: CALLING FUNCTIONS ACROSS THE NETWORK
+================================================================================
+
+RPC stands for "Remote Procedure Call". It means: call a function, but have
+it execute on a DIFFERENT machine (or on multiple machines at once).
+
+In Godot 4, you mark a function with @rpc to make it network-callable:
+
+  @rpc("authority", "call_local", "reliable")
+  func say_hello(name: String) -> void:
+      print("Hello, " + name + "!")
+
+  # To call it across the network:
+  say_hello.rpc("World")
+
+When the server calls say_hello.rpc("World"), Godot sends a network message
+to all connected clients. Each client receives it and runs say_hello("World")
+locally. The function executes on the remote machine.
+
+The @rpc annotation takes several arguments that control WHO can call it,
+WHERE it runs, and HOW reliably it's delivered:
+
+  ┌─────────────────────────────────────────────────────────────────────────┐
+  │ WHO CAN SEND IT                                                         │
+  │   "authority"  — only the server (peer ID 1) can initiate this call     │
+  │   "any_peer"   — any connected peer can initiate this call              │
+  │                                                                         │
+  │ WHERE IT RUNS                                                           │
+  │   "call_local"  — runs on BOTH the sender AND all receivers             │
+  │   "call_remote" — runs ONLY on the receivers, not the sender (default)  │
+  │                                                                         │
+  │ HOW IT'S DELIVERED                                                      │
+  │   "reliable"    — guaranteed delivery, guaranteed order (like TCP)      │
+  │   "unreliable"  — fast, no guarantees (like raw UDP)                    │
+  └─────────────────────────────────────────────────────────────────────────┘
+
+EXAMPLE — Server starts a countdown, both machines hear it:
+
+  @rpc("authority", "call_local", "reliable")
+  func start_countdown(seconds: int) -> void:
+      show_countdown_on_screen(seconds)
+
+  # Server calls:
+  start_countdown.rpc(3)
+  # → runs on server (call_local) AND on client (remote delivery)
+
+EXAMPLE — Client tells server it pressed a button:
+
+  @rpc("any_peer", "call_remote", "reliable")
+  func notify_button_pressed(button_index: int) -> void:
+      update_opponent_display(button_index)
+
+  # Client calls:
+  notify_button_pressed.rpc(2)
+  # → runs on server only (call_remote means NOT on the sender)
+  # → server sees the client's button press and updates its display
+
+IMPORTANT: RPCs only work on nodes that exist at the SAME PATH on both
+machines. Since both machines load the exact same scene (base.tscn), the
+node "/root/Base" exists on both, so RPCs defined in base.gd work correctly.
+
+
+================================================================================
+4A. NETWORKMANAGER.GD — THE CONNECTION LAYER
+================================================================================
+
+File: Autoloads/NetworkManager.gd
+Role: Manages the ENet connection. Provides start_server() and
+      connect_to_server(). Fires signals when peers connect or fail.
+
+This is an Autoload — a script that Godot loads once and keeps alive for the
+entire life of the application, accessible from any other script as
+"NetworkManager". Think of it as a global object.
+
+  KEY PROPERTIES:
+    local_player_id: int
+      -1 = we're not in an online session
+       0 = we're the server (the one who clicked "Start as Server")
+       1 = we're the client (the one who clicked "Connect as Client")
+
+    PORT = 7777
+      The port both sides agree to use.
+
+  KEY METHODS:
+    start_server() -> Error
+      Creates an ENet server on port 7777.
+      Sets local_player_id = 0.
+      Connects the peer_connected signal so we know when someone joins.
+      Returns an error code (OK means success).
+
+    connect_to_server(ip: String) -> Error
+      Creates an ENet client pointed at the given IP.
+      Sets local_player_id = 1.
+      Connects signals for success and failure.
+
+  KEY SIGNALS:
+    peer_connected
+      Fires on BOTH machines when the connection is established:
+      - On server: fires when a client successfully joins
+      - On client: fires when it successfully connects to the server
+
+    connection_failed
+      Fires on the client if it can't reach the server (wrong IP, server
+      not running, firewall, etc.).
+
+  HOW IT HOOKS INTO GODOT:
+    "multiplayer" is a built-in Godot object available in every node. When you
+    set multiplayer.multiplayer_peer = peer, Godot takes over: it handles
+    the low-level send/receive loop, fires signals, and routes RPCs.
+
+    We re-emit Godot's internal signals as our own (peer_connected,
+    connection_failed) so that base.gd can listen to NetworkManager without
+    caring about ENet internals.
+
+
+================================================================================
+4B. BASE_BUTTON.GD — INPUT FILTERING PER PLAYER
+================================================================================
+
+File: Scenes/base_button.gd  (class_name QteButton)
+Role: Base class for all button types. Now has two properties for online play.
+
+  NEW PROPERTY: input_device: int
+    0  = keyboard (InputEventKey)
+    1  = joypad   (InputEventJoypadButton)
+    -1 = ghost    (no input at all)
+
+  NEW PROPERTY: rng_seed: int
+    When non-zero, seeds the arrow selection with a specific number so the
+    same seed always produces the same arrow. (Explained fully in section 8.)
+
+  THE INPUT FILTER in _input():
+
+    func _input(event: InputEvent) -> void:
+        if not _started:
+            return
+        if input_device == -1:            # ghost: ignore ALL input
+            return
+        if input_device == 0 and not event is InputEventKey:
+            return                        # keyboard player: ignore joypad
+        if input_device == 1 and not event is InputEventJoypadButton:
+            return                        # joypad player: ignore keyboard
+        # ... check arrows as before
+
+    In single-player and local coop, this filters keyboard vs joypad.
+    In ONLINE mode:
+      - Your local sequence gets input_device = 0 (keyboard), regardless of
+        whether you're the server or the client. Both players use their own
+        keyboard on their own machine.
+      - The ghost sequence gets input_device = -1 (no input). It is driven
+        entirely by RPCs — not by any physical input.
+
+  WHY NOT USE player_id FOR THIS?
+    player_id is 0 for server and 1 for client. In local coop, the server
+    uses keyboard (input_device 0) and the client uses joypad (input_device 1),
+    so player_id happened to equal input_device.
+
+    But in online mode, BOTH players use keyboards (each on their own machine),
+    so player_id no longer tells you what input device to use. That's why
+    input_device is a separate field.
+
+
+================================================================================
+4C. BUTTON_SEQUENCE.GD — SEEDED SEQUENCES AND THE GHOST
+================================================================================
+
+File: Scenes/button_sequence.gd  (class_name ButtonSequence)
+Role: Spawns N buttons in a row and advances through them one at a time.
+      Now supports seeded randomness and a "ghost" mode for opponent display.
+
+  NEW PROPERTIES:
+    rng_seed: int
+      Seeds the random number generator for this sequence. When two sequences
+      on different machines use the same seed, they produce the same buttons
+      in the same order. (See section 8.)
+
+    input_device: int
+      Passed to each button so they know what input to listen to.
+
+    is_ghost: bool
+      When true, the sequence is in "ghost mode":
+      - Buttons are NOT started via start() — no timers, no animations
+      - The sequence ONLY advances when ghost_resolve_current() is called
+        from an RPC
+
+  NEW SIGNAL:
+    button_resolved(index: int, was_hit: bool, score: float)
+      Fires after each button resolves (after its dead timer). Carries the
+      index of the button, whether it was hit, and the score earned.
+      In online mode, the local sequence connects this to send an RPC to
+      the peer so the ghost sequence advances on the other machine.
+
+  SEEDED BUTTON CREATION in _ready():
+
+    var rng := RandomNumberGenerator.new()
+    if rng_seed != 0:
+        rng.seed = rng_seed
+    else:
+        rng.randomize()
+    for i in length:
+        var button_scene = button_scenes[rng.randi() % button_scenes.size()]
+        var button: QteButton = button_scene.instantiate()
+        button.rng_seed = rng.randi()   # each button gets its own seed
+        ...
+
+    The sequence's rng generates a seed for each individual button. That seed
+    is then used by the button to pick its arrow direction. If both machines
+    start with rng_seed = 12345, they call rng.randi() in the same order and
+    produce identical buttons with identical arrows.
+
+  GHOST MODE — ghost_resolve_current(was_hit, score):
+
+    This function is called by an RPC (from base.gd) when the REAL player on
+    the other machine resolves a button:
+
+    func ghost_resolve_current(was_hit: bool, score: float) -> void:
+        if _resolving or _current_index >= _buttons.size():
+            return
+        _resolving = true
+        _score += score
+        _buttons[_current_index].modulate = Color.PURPLE if was_hit else Color.RED
+        await get_tree().create_timer(0.3).timeout   # brief pause to show color
+        if not is_inside_tree():
+            return    # node was freed while we were waiting
+        _resolving = false
+        _advance()
+
+    - It skips input entirely — just sets the button's color directly.
+    - The _resolving flag prevents two RPCs from advancing the same button
+      at the same time.
+    - The 0.3-second wait lets you briefly see the result color before the
+      next button becomes active.
+    - After the wait, _advance() moves to the next button (or emits completed).
+
+  TRACKING HIT/MISS ACROSS THE DELAY:
+
+    The button.expired signal fires AFTER the dead timer (0.5s). By then, we
+    need to know if the button was hit or missed. We track this with:
+      _last_was_hit: bool
+      _last_score: float
+
+    When button.hit fires:  _last_was_hit = true,  _last_score = score
+    When _advance() fires:  emit button_resolved, then reset both to false/0
+
+    This works because hit always fires BEFORE expired (hit → _resolve() →
+    dead timer → expired → _advance()), so _last_was_hit is always set
+    correctly by the time _advance() reads it.
+
+
+================================================================================
+4D. BASE.GD — THE GAME LOOP AND RPC METHODS
+================================================================================
+
+File: Scenes/base.gd
+Role: Orchestrates everything — menus, spawning, score tracking, and RPCs.
+
+The file has four sections:
+  1. Single-player logic       (unchanged from before)
+  2. Local coop logic          (unchanged from before)
+  3. Online networking UI      (new — handles button presses in the lobby)
+  4. Online game logic         (new — spawning, RPCs, ghost management)
+
+
+--- ONLINE UI (the lobby) ---
+
+  _on_start_server_button_pressed():
+    Calls NetworkManager.start_server(). If it succeeds, shows the status
+    label "Waiting for opponent on port 7777...". If it fails (e.g. the port
+    is already in use), shows an error.
+
+  _on_connect_client_button_pressed():
+    Hides all menu buttons and shows the IP address text field and a Connect
+    button.
+
+  _on_connect_button_pressed():
+    Reads the IP from the text field (defaults to 127.0.0.1 if empty — useful
+    for testing on the same machine). Calls NetworkManager.connect_to_server().
+
+  _on_network_peer_connected():
+    This fires on BOTH machines when the connection is established.
+    - If we're the server (local_player_id == 0): we pick a random seed and
+      call _rpc_start_game.rpc(seed). This starts the game on both machines.
+    - If we're the client: we just show a "Starting game..." message (we wait
+      for the server's _rpc_start_game RPC to arrive).
+
+    WHY THE SERVER GENERATES THE SEED:
+      Only one machine should generate the seed, otherwise both might generate
+      different seeds at the "same" time and the sequences wouldn't match.
+      We always designate the server as the decision-maker.
+
+
+--- THE THREE RPC METHODS ---
+
+  @rpc("authority", "call_local", "reliable")
+  func _rpc_start_game(game_seed: int):
+    Called by the server once the client connects.
+    "authority"  — only the server can call this
+    "call_local" — the server also runs it on itself (not just the client)
+    "reliable"   — guaranteed delivery
+
+    What it does:
+      Hides the main menu and calls _spawn_online_sequences(game_seed).
+      Both machines run this with the SAME seed, so they produce the same
+      sequence. Execution:
+        Server calls _rpc_start_game.rpc(seed)
+        → Server runs _rpc_start_game(seed)    [call_local]
+        → Client receives and runs _rpc_start_game(seed)
+
+  @rpc("any_peer", "call_remote", "reliable")
+  func _rpc_ghost_resolve(was_hit: bool, score: float):
+    Called by either player when one of THEIR buttons resolves.
+    "any_peer"    — both server and client can call this
+    "call_remote" — runs ONLY on the OTHER machine (not the sender)
+    "reliable"    — guaranteed delivery
+
+    What it does on the receiver:
+      Calls ghost_resolve_current(was_hit, score) on the ghost sequence.
+      Also updates the opponent's score label immediately.
+
+    Example:
+      You hit your second button with score 0.9.
+      Your machine runs _rpc_ghost_resolve.rpc(true, 0.9)
+      → Your machine does NOT run the function (call_remote)
+      → Opponent's machine runs _rpc_ghost_resolve(true, 0.9)
+      → Opponent sees YOUR ghost's second button turn purple
+      → Opponent's "your score" label shows +0.9
+
+  @rpc("any_peer", "call_remote", "reliable")
+  func _rpc_respawn_ghost(new_seed: int):
+    Called by either player when THEIR sequence completes and they're about
+    to start a new one.
+    "any_peer"    — both can call it
+    "call_remote" — runs on the other machine only
+
+    What it does on the receiver:
+      Frees the current ghost (which should have just completed) and spawns
+      a new ghost sequence with the given seed. The sender also spawns a new
+      LOCAL sequence with the same seed. So again both machines agree on
+      what the next sequence looks like.
+
+
+--- SPAWNING ONLINE SEQUENCES ---
+
+  func _spawn_online_sequences(game_seed: int):
+    Both machines run this with the same seed.
+    Each machine knows its own role (server=0, client=1), so:
+
+    Server machine:
+      my_id = 0, opp_id = 1
+      Local sequence → player_id=0, input_device=0 (keyboard), is_ghost=false
+      Ghost sequence → player_id=1, input_device=-1, is_ghost=true
+      Local goes in P1SequenceContainer (top half)
+      Ghost goes in P2SequenceContainer (bottom half)
+
+    Client machine:
+      my_id = 1, opp_id = 0
+      Local sequence → player_id=1, input_device=0 (keyboard), is_ghost=false
+      Ghost sequence → player_id=0, input_device=-1, is_ghost=true
+      Local goes in P2SequenceContainer (bottom half)
+      Ghost goes in P1SequenceContainer (top half)
+
+    Result:
+      Server sees: [top=own buttons] [bottom=ghost of client]
+      Client sees: [top=ghost of server] [bottom=own buttons]
+      Both are looking at the same layout — player 0 on top, player 1 on bottom.
+
+
+================================================================================
+5. THE FULL CONNECTION FLOW, STEP BY STEP
+================================================================================
+
+  SERVER MACHINE                           CLIENT MACHINE
+  ─────────────────                        ─────────────────
+  Clicks "Start as Server"
+  NetworkManager.start_server()
+  ENet begins listening on :7777
+  Status: "Waiting for opponent..."
+                                           Clicks "Connect as Client"
+                                           Types server IP, clicks Connect
+                                           NetworkManager.connect_to_server(ip)
+                                           Status: "Connecting to 192.168.x.x..."
+                                           [ENet handshake over UDP]
+  peer_connected fires!                    connected_to_server fires!
+  NetworkManager.peer_connected emits      NetworkManager.peer_connected emits
+  ↓                                        ↓
+  _on_network_peer_connected()             _on_network_peer_connected()
+  I'm server → pick seed = 42861          I'm client → just show "Starting..."
+  _rpc_start_game.rpc(42861)
+  ↓ ─────────────── network ────────────► ↓
+  _rpc_start_game(42861) runs HERE        _rpc_start_game(42861) runs HERE
+  [call_local means server runs it too]
+  ↓                                        ↓
+  MainMenu hides                           MainMenu hides
+  _spawn_online_sequences(42861)           _spawn_online_sequences(42861)
+  [same seed = same buttons]               [same seed = same buttons]
+  GAME BEGINS                              GAME BEGINS
+
+
+================================================================================
+6. THE FULL GAMEPLAY LOOP, STEP BY STEP
+================================================================================
+
+Let's trace what happens when the server (player 0) hits their first button:
+
+  SERVER MACHINE                           CLIENT MACHINE
+  ─────────────────                        ─────────────────
+  Local sequence running, button 0 active
+  Button shows arrow (e.g. UP)
+  Player presses UP key
+  ↓
+  NormalButton._on_arrow_pressed("ui_up")
+  Correct arrow! hit.emit(1.0)
+  _resolve(Color.PURPLE)
+  Dead timer starts (0.5s)
+  ...0.5 seconds pass...
+  Dead timer fires
+  expired.emit()
+  ↓
+  ButtonSequence._advance() called
+  button_resolved.emit(0, true, 1.0)     ← signal fires
+  _current_index = 1
+  _buttons[1].start()                    ← button 1 begins
+  ↓
+  _on_online_local_button_resolved(0, true, 1.0) runs
+  Global.increase_score(1.0, 0)          ← server's score goes up
+  _score_label.text = "1"                ← server's label updates
+  _rpc_ghost_resolve.rpc(true, 1.0)
+  ↓ ─────────────── network ────────────► ↓
+                                           _rpc_ghost_resolve(true, 1.0) runs
+                                           _online_ghost_seq.ghost_resolve_current(true, 1.0)
+                                           Ghost button 0 turns PURPLE
+                                           [0.3s pause]
+                                           _advance() called on ghost
+                                           Ghost _current_index = 1
+                                           (no button started — it's ghost)
+                                           Global.increase_score(1.0, 0)
+                                           _score_label.text = "1"
+                                           [client's display of server's score updates]
+
+This repeats for every button. The server plays buttons 0,1,2,3 on their
+machine and the client sees those results appear on the ghost sequence 0→1→2→3
+with a slight delay equal to network latency + 0.3s color display.
+
+WHEN A SEQUENCE COMPLETES:
+
+  SERVER MACHINE                           CLIENT MACHINE
+  ─────────────────                        ─────────────────
+  Server finishes button 3 (last one)
+  _advance(): _current_index = 4 >= 4
+  completed.emit(3.2, 4)                  ← sequence total score
+  ↓
+  _on_online_local_completed() runs
+  seq.queue_free()                        ← old sequence removed
+  new_seed = randi()                      ← e.g. 99132
+  _rpc_respawn_ghost.rpc(99132)
+  _respawn_local_sequence(99132)          ← server starts new sequence
+  ↓ ─────────────── network ────────────► ↓
+                                           _rpc_respawn_ghost(99132) runs
+                                           old ghost freed
+                                           _respawn_ghost_sequence(99132)
+                                           [new ghost with seed 99132 created]
+
+  Both machines now have a new sequence with seed 99132.
+  Server's local sequence ← plays it via keyboard
+  Client's ghost sequence ← watches it via RPCs
+
+
+================================================================================
+7. THE GHOST SEQUENCE: WATCHING YOUR OPPONENT
+================================================================================
+
+The "ghost" is a real ButtonSequence instance — the same scene, the same
+buttons, the same arrow textures — but it never receives keyboard input.
+
+Instead of timers and key presses, it responds to RPCs.
+
+WHAT THE GHOST LOOKS LIKE TO THE PLAYER:
+
+  You are the client. You see the top half of the screen showing the server's
+  sequence. The buttons are there, each showing the same arrow the server sees.
+  As the server plays:
+    - Server hits correctly → that button turns PURPLE on your screen
+    - Server misses → that button turns RED on your screen
+    - After 0.3 seconds → the ghost advances to show the next button
+
+  You don't see animations (the anticipate ring shrinking, etc.) on the ghost
+  because those are driven by timers that never start. Ghost buttons just sit
+  at their default white color until they get resolved (purple or red).
+
+  This is intentional for the "basic" implementation. The ghost gives you
+  useful real-time information (what did opponent hit/miss, how far along are
+  they?) without requiring a complex state sync system.
+
+WHY NOT JUST SEND ALL STATE?
+
+  A fully accurate ghost would require sending:
+  - When each timer starts and its duration
+  - The current phase of each animation
+  - Every tween's current value
+
+  That's a lot of data and complexity. For a fast-paced local game where both
+  players' screens are separate, knowing "opponent hit button 2 (purple)" is
+  enough information to feel competitive.
+
+THE _resolving FLAG:
+
+  ghost_resolve_current() uses await (it pauses for 0.3 seconds). If two RPCs
+  arrived very close together, you could theoretically call ghost_resolve_current
+  twice at the same time on the same button. _resolving = true prevents the
+  second call from doing anything until the first finishes.
+
+
+================================================================================
+8. SEEDED RANDOMNESS: GUARANTEEING IDENTICAL SEQUENCES
+================================================================================
+
+The problem: button_sequence.gd picks random button types and arrow directions.
+If both machines just pick randomly, they'll produce different sequences.
+The server might see [UP, DOWN, RIGHT, LEFT] and the client sees [LEFT, UP, LEFT, DOWN].
+The ghost would show the wrong arrows.
+
+The solution: use a seeded random number generator.
+
+A seed is just a starting number. Two generators with the same seed always
+produce the same sequence of "random" numbers.
+
+  var rng1 = RandomNumberGenerator.new()
+  rng1.seed = 12345
+  print(rng1.randi())   # always prints 3456789
+  print(rng1.randi())   # always prints 7890123
+  print(rng1.randi())   # always prints 1234567
+  # (made up numbers, but always the same sequence for seed 12345)
+
+In our game, when the server picks a seed and sends it via _rpc_start_game:
+
+  SERVER                              CLIENT
+  rng.seed = 42861                    rng.seed = 42861  (received via RPC)
+  rng.randi() % 2 = 0 → NormalButton rng.randi() % 2 = 0 → NormalButton
+  rng.randi() = 9371   → button seed  rng.randi() = 9371   → button seed
+  rng.randi() % 2 = 1 → HoldButton   rng.randi() % 2 = 1 → HoldButton
+  rng.randi() = 4852   → button seed  rng.randi() = 4852   → button seed
+  ... etc.                            ... etc.
+
+Both machines make the exact same calls in the exact same order, so they get
+the exact same buttons. Now the ghost shows the correct arrows.
+
+THE CHAIN OF SEEDS:
+
+  Sequence seed (42861)
+  ↓ rng generates seeds for each button
+  Button 0 seed (9371) → used by QteButton to pick arrow: rng.randi() % 4 = 2 → RIGHT
+  Button 1 seed (4852) → used by QteButton to pick arrow: rng.randi() % 4 = 0 → DOWN
+  ...
+
+  Both machines use seed 42861 for the sequence, which deterministically
+  generates seeds 9371, 4852, etc. for each button, which deterministically
+  pick the same arrows. The whole thing is reproducible from a single number.
+
+SUBSEQUENT SEQUENCES:
+
+  After the first sequence, the server generates a new random seed and sends
+  it via _rpc_respawn_ghost.rpc(new_seed). Both machines use new_seed for the
+  next sequence. This repeats indefinitely.
+
+  Note: only the FIRST sequence uses the same seed for both players (fair duel
+  start). After that, each player's next sequence comes from whoever just
+  finished (server or client). Since they race independently, player A might
+  be on their 3rd sequence while player B is still on their 2nd. That's fine —
+  the ghost always shows "what is the opponent doing RIGHT NOW" regardless of
+  which round they're on.
+
+
+================================================================================
+9. SCORE TRACKING
+================================================================================
+
+Scores live in the Global autoload:
+  Global.scores = [0.0, 0.0]   # index 0 = player 0, index 1 = player 1
+
+Each machine maintains its own copy of Global.scores. The scores are kept
+in sync by sending score values as part of the RPCs:
+
+  LOCAL PLAYER'S SCORE:
+    Updated per-button in _on_online_local_button_resolved().
+    The score value comes from the button_resolved signal (emitted after the
+    dead timer, carrying the hit score or 0 for a miss).
+    Calls Global.increase_score(score, my_id) and updates the label.
+
+  OPPONENT'S SCORE:
+    Updated per-button in _rpc_ghost_resolve() (which runs on the remote machine).
+    The score is carried as a parameter in the RPC: _rpc_ghost_resolve(was_hit, score).
+    Calls Global.increase_score(score, opp_id) and updates the opponent label.
+
+  RESULT:
+    Both machines track both players' scores correctly.
+    Your score: updated immediately when you resolve each button.
+    Opponent's score: updated when their RPC arrives (network latency delay,
+    typically <50ms on a local network — imperceptible).
+
+  LABELS:
+    ScoreLabel     (top-left)  ← always shows player 0's score
+    ScoreLabelP2   (bottom-left) ← always shows player 1's score
+    On the server: top label = my score, bottom label = opponent
+    On the client: top label = opponent score, bottom label = my score
+
+
+================================================================================
+10. LIMITATIONS AND WHAT "BASIC" MEANS HERE
+================================================================================
+
+This implementation works well for local network (LAN) play or on the same
+machine. It has known limitations for production-quality online play:
+
+  NO NAT TRAVERSAL:
+    To connect over the internet, the server machine needs to either:
+    a) Have the port 7777 forwarded on their router
+    b) Be on the same local network as the client
+    A real solution would use a relay server (STUN/TURN) or a hosting service.
+
+  NO RECONNECTION:
+    If the connection drops, neither machine does anything useful. A real game
+    would detect disconnection and offer to reconnect or return to menu.
+
+  SCORES ARE LOCAL:
+    Each machine computes its own copy of scores from RPC data. If a packet
+    is delayed or arrives late, scores could briefly disagree. For a more
+    robust system, the server would be the authoritative score-keeper and
+    regularly broadcast the "true" scores.
+
+  GHOST IS APPROXIMATE:
+    The ghost sequence doesn't show animations (shrinking rings, color
+    transitions). It only shows the resolved state. On high-latency connections
+    the ghost will lag further behind the real player.
+
+  NO CHEATING PREVENTION:
+    Any peer can call _rpc_ghost_resolve with any values. A cheating client
+    could send fake scores. For a competitive game, the server should validate
+    or compute scores authoritatively.
+
+  NO LOBBY / MATCHMAKING:
+    Players must exchange IP addresses manually. A real online game would use
+    a matchmaking server.
+
+  THESE ARE EXPECTED LIMITATIONS for a "basic" implementation. The architecture
+  (ENet, RPCs, ghost sequences, seeded RNG) is the same foundation used in
+  more complete systems — extending it toward production quality means adding
+  the features listed above one by one.
+
+================================================================================
+11. DISCONNECTION HANDLING
+================================================================================
+
+When a player leaves mid-game (ESC, window close, lost internet), the other
+machine needs to detect it, stop the game, and return to the menu cleanly.
+There are two separate detection paths depending on HOW the player left.
+
+
+PATH 1 — INTENTIONAL LEAVE (ESC KEY)
+
+  When you press ESC while online, base.gd does three things in order:
+
+    1. Calls _rpc_opponent_left.rpc()
+       This sends an RPC to the other machine BEFORE disconnecting. The other
+       machine immediately runs _handle_disconnect("Opponent left the game."),
+       which shows a specific message so they know it was intentional.
+
+    2. Waits one frame (await get_tree().process_frame)
+       This gives ENet a single 16ms window to actually flush the packet out
+       through the network before we shut everything down. Without this wait,
+       we might close the connection before the RPC leaves the machine.
+
+    3. Calls _return_to_menu()
+       Calls NetworkManager.close() (which closes the ENet peer), resets
+       Global scores, and reloads the scene.
+
+  Meanwhile, when our ENet peer closes, the OTHER machine's ENet layer detects
+  the connection drop and fires peer_disconnected. This would ALSO trigger
+  _handle_disconnect — but the _leaving flag prevents it from running twice.
+
+
+PATH 2 — UNEXPECTED DROP (CRASH, LOST INTERNET, CLOSED WINDOW)
+
+  When the connection drops without warning, no RPC can be sent. Instead,
+  ENet detects the silence on its own using a heartbeat timeout (ENet sends
+  small "ping" packets periodically; if replies stop arriving for long enough,
+  it declares the peer dead).
+
+  The default ENet timeout is roughly 10 seconds. After that:
+    - On the SERVER: multiplayer.peer_disconnected fires (the client vanished)
+    - On the CLIENT: multiplayer.server_disconnected fires (the server vanished)
+
+  NetworkManager catches both:
+    - Server: _on_peer_disconnected() → emits NetworkManager.peer_disconnected
+    - Client: server_disconnected is connected to emit the same signal
+
+  base.gd connects NetworkManager.peer_disconnected → _on_network_peer_disconnected()
+  which calls _handle_disconnect("Opponent disconnected.").
+
+  The 10-second wait before detection is a known limitation. For faster
+  detection you can configure ENet's timeout, at the cost of false positives
+  on high-latency connections.
+
+
+THE _leaving FLAG
+
+  Both paths converge on _handle_disconnect(). It's possible (especially in
+  the intentional-leave case) for both paths to trigger in quick succession:
+  the RPC arrives and starts _handle_disconnect, then a moment later
+  peer_disconnected also fires.
+
+  _leaving = true is set at the top of _handle_disconnect (and also at the
+  top of the ESC handler). Any call that arrives while _leaving is true returns
+  immediately. This makes both functions idempotent — safe to call multiple
+  times.
+
+
+WHAT _handle_disconnect DOES
+
+  1. Sets _leaving = true (prevents re-entry)
+  2. Frees _online_local_seq and _online_ghost_seq if they exist
+     (stops the game instantly — no more button timers, no more RPCs)
+  3. Shows %MainMenu (which was hidden during gameplay)
+  4. Shows the status label with the disconnect message + "Returning in 3s..."
+  5. Waits 3 seconds (so the player can read the message)
+  6. Checks is_inside_tree() — in case the scene was reloaded by something
+     else during the wait — then calls _return_to_menu()
+
+
+_return_to_menu ALWAYS DOES THE SAME THING
+
+  Whether you pressed ESC, the opponent left, or a connection failed,
+  _return_to_menu() does:
+    NetworkManager.close()          → closes ENet, resets local_player_id to -1
+    Global.reset()                  → zeroes both scores
+    get_tree().reload_current_scene() → fresh start
+
+  NetworkManager is an Autoload (it persists across scene reloads), so
+  explicitly resetting local_player_id to -1 is important. Without it, the
+  reloaded scene would see is_online() = true and try to behave as a networked
+  game when it's actually a fresh standalone session.
+
+
+================================================================================
+12. WEB EXPORT: WHY ENET DOESN'T WORK IN A BROWSER, AND WHAT DOES
+================================================================================
+
+This section explains why you can't simply export the project to HTML5 and
+host it on GitHub Pages, what the alternatives are, and the tradeoffs of each.
+
+--- 12.1 THE BROWSER SANDBOX ---
+
+A web browser is a security sandbox. It runs code (JavaScript, WebAssembly)
+in a tightly controlled environment that deliberately prevents programs from
+doing things that could harm the user's computer or network.
+
+One of those restrictions: programs running in a browser CANNOT open raw
+network sockets. They cannot send arbitrary UDP or TCP packets to arbitrary
+addresses and ports. This is a hard, non-negotiable restriction enforced by
+every major browser.
+
+ENet is built entirely on raw UDP sockets. When Godot exports your game to
+WebAssembly and the game tries to call peer.create_server() or
+peer.create_client(), those calls fail silently because the underlying socket
+API simply doesn't exist in the browser environment.
+
+Tailscale does not help here. Tailscale gives the OS a virtual network
+interface with a real IP. But Tailscale runs at the OS level, below the
+browser. The browser's sandbox rules still apply regardless of which network
+interface the OS is using.
+
+--- 12.2 WHAT THE BROWSER DOES ALLOW: WEBSOCKET ---
+
+WebSocket is a communication protocol that browsers ARE allowed to use. It
+works like this:
+
+  1. The browser makes a normal HTTP request to a server.
+  2. Both sides agree to "upgrade" the connection from HTTP to WebSocket.
+  3. From that point on, the connection stays open and both sides can send
+     messages freely in both directions.
+
+WebSocket is built on TCP, which means it's reliable and ordered but has
+higher latency than UDP (TCP resends lost packets, which causes delays).
+
+CRUCIALLY: WebSocket requires an actual SERVER running on a real machine that
+listens for incoming connections. The browser (client) always initiates the
+connection TO the server — the server cannot initiate a connection TO the
+browser.
+
+This means:
+  - You cannot have two browser tabs talk directly to each other via WebSocket.
+  - One side must be a dedicated server process running somewhere.
+
+In Godot 4, you can use WebSocketMultiplayerPeer instead of
+ENetMultiplayerPeer:
+
+  var peer = WebSocketMultiplayerPeer.new()
+  peer.create_server(7777)   # only works in a NATIVE build, not a browser tab
+  peer.create_client("ws://192.168.1.5:7777")  # this works in a browser
+
+So in theory, a hybrid setup works:
+  - Server: runs the native Godot export (Windows/Linux) → WebSocket server
+  - Client: opens the game in a browser → WebSocket client connects to server
+
+But then the "server" player is not playing in a browser tab — they're running
+a desktop application. If you want BOTH players in browser tabs, WebSocket
+alone won't help, because neither browser can act as the WebSocket server.
+
+GitHub Pages cannot help with this either. GitHub Pages serves static files.
+It cannot run a WebSocket server process, because processes require a machine
+to run on, and GitHub Pages is not a machine — it's a CDN that hands out
+pre-built files.
+
+--- 12.3 WHAT ALLOWS TRUE BROWSER-TO-BROWSER CONNECTIONS: WEBRTC ---
+
+WebRTC (Web Real-Time Communication) is the technology that powers browser-to-
+browser video calls, voice chat, and peer-to-peer file sharing. It IS allowed
+in the browser sandbox, and crucially, it allows two browser tabs to
+communicate directly without a server in the middle (after the initial
+handshake).
+
+WebRTC can use UDP-like transport internally (via SCTP/DTLS over ICE), which
+means it can achieve low latency similar to ENet — unlike WebSocket which is
+TCP-only.
+
+Godot 4 supports WebRTC via WebRTCMultiplayerPeer. In theory, you could replace
+ENetMultiplayerPeer with WebRTCMultiplayerPeer and the game would work in
+browser tabs. But there's a catch.
+
+--- 12.4 WHY WEBRTC NEEDS A SIGNALING SERVER ---
+
+Two browser tabs that want to talk to each other have a problem: they don't
+know each other's address. On the open internet, your machine is usually behind
+a router that does NAT (Network Address Translation) — your "real" IP address
+is the router's external IP, not your machine's IP. The router decides which
+incoming packets to forward to which internal machine.
+
+WebRTC solves this with a process called ICE (Interactive Connectivity
+Establishment). In ICE, each peer:
+  1. Figures out all the possible ways it can be reached (local IP, external
+     IP via STUN, relay via TURN). These are called "candidates".
+  2. Describes itself (codecs, capabilities, etc.) in a format called SDP
+     (Session Description Protocol).
+
+Then both peers need to exchange their SDP description + their candidates with
+each other BEFORE they can connect directly.
+
+Here's the problem: how do they exchange this information if they can't connect
+yet? They need a third party to relay the introduction. That third party is
+called the SIGNALING SERVER.
+
+  How it works in practice:
+  ┌─────────┐   "here's my SDP"    ┌──────────────────┐
+  │ Player A│ ───────────────────► │ Signaling Server │
+  │(browser)│                      │ (always online)  │
+  │         │ ◄─────────────────── │                  │
+  │         │  "here's B's SDP"    │                  │
+  └─────────┘                      │                  │
+                                   │                  │
+  ┌─────────┐   "here's my SDP"    │                  │
+  │ Player B│ ───────────────────► │                  │
+  │(browser)│                      └──────────────────┘
+  │         │ ◄───────────────────────────────────────
+  │         │  "here's A's SDP"
+  └─────────┘
+        │                                   │
+        └───────────── Direct UDP ──────────┘
+              (WebRTC peer-to-peer,
+               after signaling is done)
+
+Once the exchange is complete and both peers have each other's SDP, they attempt
+to connect directly (peer-to-peer). The signaling server is no longer needed
+after this point.
+
+The signaling server is typically a small WebSocket server (often just ~50 lines
+of Node.js or Python). It doesn't need to know anything about your game — it
+just forwards messages between peers like a message relay.
+
+WHAT IS STUN?
+  STUN (Session Traversal Utilities for NAT) is a service that tells you your
+  own external IP address — the one your router shows to the internet. Your
+  browser asks a STUN server "what IP does the internet see me as?" and uses
+  the answer as one of its ICE candidates. Google runs public STUN servers
+  (stun.l.google.com:19302) that anyone can use for free.
+
+WHAT IS TURN?
+  Sometimes two peers are behind restrictive NATs that won't allow direct
+  UDP connections even after ICE negotiation. TURN (Traversal Using Relays
+  around NAT) is a fallback relay server that forwards packets between them.
+  Unlike STUN, TURN requires dedicated server resources (bandwidth) and is
+  not free to run at scale.
+
+--- 12.5 WHY GITHUB PAGES CANNOT HOST THE SIGNALING SERVER ---
+
+GitHub Pages serves static files: HTML, CSS, JavaScript, WebAssembly, images.
+When a user visits the page, GitHub's CDN (Content Delivery Network) finds the
+file they requested and sends it. That's the entire extent of what GitHub Pages
+does.
+
+A signaling server is not a file. It's a running process that:
+  - Listens on a port
+  - Accepts WebSocket connections
+  - Maintains a list of who is waiting for a match
+  - Forwards SDP messages between peers
+
+GitHub Pages cannot run processes. There is no machine behind GitHub Pages that
+you can SSH into, no Node.js runtime, no persistent memory between requests.
+
+For the signaling server, you need a proper hosting environment. Options range
+from free to paid:
+
+  FREE (with limitations):
+    Railway.app     — free tier, easy deployment, supports Node.js/Python/Go
+    Fly.io          — free tier, Dockerized apps, good for always-on services
+    Render.com      — free tier for web services (sleeps after inactivity)
+    Glitch.com      — free, beginner-friendly, hosts Node.js apps
+
+  PAID / SELF-HOSTED:
+    Any VPS (DigitalOcean, Hetzner, Linode, etc.) — full control, ~$4-6/month
+    Your own machine with a public IP and port forwarding
+
+--- 12.6 COMPARISON: ENET VS WEBSOCKET VS WEBRTC ---
+
+  ┌─────────────┬──────────────┬──────────────┬──────────────────────────────┐
+  │             │ ENet         │ WebSocket    │ WebRTC                       │
+  ├─────────────┼──────────────┼──────────────┼──────────────────────────────┤
+  │ Transport   │ UDP          │ TCP          │ UDP (via SCTP/DTLS over ICE) │
+  │ Latency     │ Low          │ Medium       │ Low                          │
+  │ Works in    │ Native only  │ Client-side  │ Yes (both sides browser)     │
+  │ browser?    │              │ in browser   │                              │
+  │ Needs       │ No           │ Yes (server  │ Yes (signaling server for    │
+  │ server?     │              │ must be      │ initial handshake only)      │
+  │             │              │ native build)│                              │
+  │ Godot class │ ENetMult-    │ WebSocketMult│ WebRTCMultiplayerPeer        │
+  │             │ iplayerPeer  │ iplayerPeer  │                              │
+  │ GitHub      │ No           │ No           │ No (signaling server needed  │
+  │ Pages only? │              │              │ separately)                  │
+  └─────────────┴──────────────┴──────────────┴──────────────────────────────┘
+
+--- 12.7 WHAT AN ACTUAL WEB-COMPATIBLE IMPLEMENTATION WOULD LOOK LIKE ---
+
+If you wanted both players to play in a browser tab on a static-hosted game,
+the minimum infrastructure would be:
+
+  GITHUB PAGES (static host):
+    - The Godot web export (index.html, game.wasm, game.pck)
+    - Uses WebRTCMultiplayerPeer in code
+
+  SIGNALING SERVER (e.g. Railway.app):
+    A ~50-line Node.js script running a WebSocket server:
+
+    const wss = new WebSocketServer({ port: 8080 })
+    const rooms = {}
+    wss.on('connection', (ws) => {
+        ws.on('message', (data) => {
+            const msg = JSON.parse(data)
+            if (msg.type === 'join') {
+                rooms[msg.room] = rooms[msg.room] || []
+                rooms[msg.room].push(ws)
+            }
+            if (msg.type === 'sdp' || msg.type === 'candidate') {
+                // forward to the other player in the same room
+                rooms[msg.room].filter(p => p !== ws).forEach(p => p.send(data))
+            }
+        })
+    })
+
+    This is the entire signaling server. It doesn't know about QTE Duel at all.
+
+  IN GODOT (NetworkManager.gd rewritten):
+    - Create a WebRTCPeerConnection
+    - Connect to the signaling server via WebSocket
+    - Exchange SDP and ICE candidates via the signaling server
+    - Once WebRTC connects, wrap it in WebRTCMultiplayerPeer
+    - From that point, all RPC code in base.gd works UNCHANGED
+
+  The RPC methods (_rpc_start_game, _rpc_ghost_resolve, etc.) don't care what
+  transport is underneath — that's the power of Godot's high-level multiplayer
+  API. Swapping ENet for WebRTC is a NetworkManager.gd change only.
+
+--- 12.8 THE SIMPLEST PATH TO WEB MULTIPLAYER ---
+
+The easiest route that avoids most of the above complexity:
+
+  Option A — Hybrid (one native, one browser):
+    Server runs the native export (Windows/Linux).
+    Client opens the browser version on GitHub Pages.
+    Use WebSocketMultiplayerPeer. No signaling needed.
+    Downside: server player must run an app, not a browser tab.
+
+  Option B — Both in browser (full WebRTC):
+    Deploy a signaling server (Railway free tier, ~5 minutes of setup).
+    Both players open the GitHub Pages URL.
+    Use WebRTCMultiplayerPeer.
+    Downside: requires the extra signaling server infrastructure.
+
+  Option C — Native builds + Tailscale (current implementation, easiest):
+    Export as Windows/Linux/Mac. Both machines on Tailscale.
+    ENet works perfectly. No extra infrastructure at all.
+    Downside: players must install the game and Tailscale.
+
+For a hobby project, Option C is usually the right first answer. Option B
+becomes relevant when you want a zero-install experience (share a link,
+open browser, play).
+
+================================================================================
+END OF DOCUMENT
+================================================================================
