@@ -8,3 +8,6 @@ func increase_score(amount: float) -> float:
 	score += amount
 	score_changed.emit(score)
 	return score
+
+func reset() -> void:
+	score = 0.0

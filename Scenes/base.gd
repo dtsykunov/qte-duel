@@ -7,7 +7,13 @@ extends Node
 
 
 func _ready() -> void:
-	pass
+	%StartButton.grab_focus()
+
+
+func _input(event: InputEvent) -> void:
+	if event.is_action("ui_cancel"):
+		Global.reset()
+		get_tree().reload_current_scene()
 
 
 func _spawn_button() -> void:
