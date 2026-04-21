@@ -87,19 +87,15 @@ text = "Start Sequence"
 layout_mode = 2
 text = "Start Multiplayer (local)"
 
-[node name="StartServerButton" type="Button" parent="UI/MainMenu/CenterContainer/MenuButtons" unique_id=111111005]
+[node name="PlayOnlineButton" type="Button" parent="UI/MainMenu/CenterContainer/MenuButtons" unique_id=111111006]
 layout_mode = 2
-text = "Start as Server"
-
-[node name="ConnectClientButton" type="Button" parent="UI/MainMenu/CenterContainer/MenuButtons" unique_id=111111006]
-layout_mode = 2
-text = "Connect as Client"
+text = "Play Online"
 
 [node name="IpLineEdit" type="LineEdit" parent="UI/MainMenu/CenterContainer/MenuButtons" unique_id=111111007]
 unique_name_in_owner = true
 visible = false
 layout_mode = 2
-placeholder_text = "Server IP (default: 127.0.0.1)"
+placeholder_text = "Signaling server URL (default: ws://127.0.0.1:9090)"
 
 [node name="ConnectButton" type="Button" parent="UI/MainMenu/CenterContainer/MenuButtons" unique_id=111111008]
 unique_name_in_owner = true
@@ -137,6 +133,5 @@ text = "0"
 [connection signal="pressed" from="UI/MainMenu/CenterContainer/MenuButtons/StartButton" to="." method="_on_start_button_pressed"]
 [connection signal="pressed" from="UI/MainMenu/CenterContainer/MenuButtons/StartSeqButton" to="." method="_on_start_seq_button_pressed"]
 [connection signal="pressed" from="UI/MainMenu/CenterContainer/MenuButtons/StartMultiplayerButton" to="." method="_on_start_multiplayer_button_pressed"]
-[connection signal="pressed" from="UI/MainMenu/CenterContainer/MenuButtons/StartServerButton" to="." method="_on_start_server_button_pressed"]
-[connection signal="pressed" from="UI/MainMenu/CenterContainer/MenuButtons/ConnectClientButton" to="." method="_on_connect_client_button_pressed"]
+[connection signal="pressed" from="UI/MainMenu/CenterContainer/MenuButtons/PlayOnlineButton" to="." method="_on_play_online_button_pressed"]
 [connection signal="pressed" from="UI/MainMenu/CenterContainer/MenuButtons/ConnectButton" to="." method="_on_connect_button_pressed"]

@@ -27,6 +27,7 @@ func _ready() -> void:
 	NetworkManager.peer_connected.connect(_on_network_peer_connected)
 	NetworkManager.peer_disconnected.connect(_on_network_peer_disconnected)
 	NetworkManager.connection_failed.connect(_on_network_connection_failed)
+	NetworkManager.waiting_for_peer.connect(_on_network_waiting_for_peer)
 
 
 func _input(event: InputEvent) -> void:
@@ -107,15 +108,7 @@ func _on_multiplayer_sequence_completed(score: float, _total: int, player_id: in
 
 # ── Online networking UI ───────────────────────────────────────────────────────
 
-func _on_start_server_button_pressed() -> void:
-	var err := NetworkManager.start_server()
-	if err != OK:
-		_show_online_status("Failed to start server (port %d in use?)" % NetworkManager.PORT)
-		return
-	_show_online_status("Waiting for opponent on port %d..." % NetworkManager.PORT)
-
-
-func _on_connect_client_button_pressed() -> void:
+func _on_play_online_button_pressed() -> void:
 	_hide_all_menu_items()
 	_ip_line_edit.show()
 	_connect_button.show()
@@ -123,14 +116,14 @@ func _on_connect_client_button_pressed() -> void:
 
 
 func _on_connect_button_pressed() -> void:
-	var ip := _ip_line_edit.text.strip_edges()
-	if ip.is_empty():
-		ip = "127.0.0.1"
-	var err := NetworkManager.connect_to_server(ip)
+	var url := _ip_line_edit.text.strip_edges()
+	if url.is_empty():
+		url = "ws://127.0.0.1:9090"
+	var err := NetworkManager.connect_to_signaling(url)
 	if err != OK:
-		_show_online_status("Failed to initiate connection.")
+		_show_online_status("Failed to connect to signaling server.")
 		return
-	_show_online_status("Connecting to %s..." % ip)
+	_show_online_status("Connecting to %s..." % url)
 
 
 func _hide_all_menu_items() -> void:
@@ -144,11 +137,14 @@ func _show_online_status(msg: String) -> void:
 	_online_status_label.show()
 
 
+func _on_network_waiting_for_peer() -> void:
+	_show_online_status("Waiting for opponent...")
+
+
 func _on_network_peer_connected() -> void:
+	_show_online_status("Connected! Starting game...")
 	if NetworkManager.local_player_id == 0:
 		_rpc_start_game.rpc(randi())
-	else:
-		_show_online_status("Connected! Starting game...")
 
 
 func _on_network_connection_failed() -> void:
