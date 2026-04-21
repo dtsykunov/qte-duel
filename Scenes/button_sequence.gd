@@ -3,7 +3,12 @@ extends HBoxContainer
 
 signal completed(score: float, total: int)
 
-@export var button_scene: PackedScene = load("res://Scenes/timed_button.tscn")
+var button_scenes: Array[PackedScene] = [
+	# load("res://Scenes/timed_button.tscn"),
+	load("res://Scenes/normal_button.tscn"),
+	# load("res://Scenes/hold_button.tscn"),
+]
+
 @export var length: int = 4
 
 var _buttons: Array[QteButton] = []
@@ -13,6 +18,7 @@ var _score: float = 0.0
 
 func _ready() -> void:
 	for i in length:
+		var button_scene: PackedScene = button_scenes.pick_random()
 		var button: QteButton = button_scene.instantiate()
 		button.auto_free = false
 		button.hit.connect(_on_button_hit)
