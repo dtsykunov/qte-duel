@@ -50,9 +50,11 @@ layer = 2
 [node name="MainMenu" type="Control" parent="UI" unique_id=714450647]
 unique_name_in_owner = true
 layout_mode = 3
-anchors_preset = 0
-offset_right = 40.0
-offset_bottom = 40.0
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
 
 [node name="CenterContainer" type="CenterContainer" parent="UI/MainMenu" unique_id=1294402015]
 layout_mode = 1
@@ -61,32 +63,55 @@ anchor_left = 0.5
 anchor_top = 0.5
 anchor_right = 0.5
 anchor_bottom = 0.5
-offset_left = 431.0
-offset_top = 254.0
-offset_right = 681.0
-offset_bottom = 354.0
 grow_horizontal = 2
 grow_vertical = 2
 size_flags_horizontal = 4
 size_flags_vertical = 4
 
-[node name="VBoxContainer" type="VBoxContainer" parent="UI/MainMenu/CenterContainer" unique_id=1915717982]
+[node name="MenuButtons" type="VBoxContainer" parent="UI/MainMenu/CenterContainer" unique_id=1915717982]
+unique_name_in_owner = true
 custom_minimum_size = Vector2(250, 100)
 layout_mode = 2
 
-[node name="StartButton" type="Button" parent="UI/MainMenu/CenterContainer/VBoxContainer" unique_id=707515749]
+[node name="StartButton" type="Button" parent="UI/MainMenu/CenterContainer/MenuButtons" unique_id=707515749]
 unique_name_in_owner = true
 layout_mode = 2
 text = "Start"
 
-[node name="StartSeqButton" type="Button" parent="UI/MainMenu/CenterContainer/VBoxContainer" unique_id=1194707757]
+[node name="StartSeqButton" type="Button" parent="UI/MainMenu/CenterContainer/MenuButtons" unique_id=1194707757]
 unique_name_in_owner = true
 layout_mode = 2
 text = "Start Sequence"
 
-[node name="StartMultiplayerButton" type="Button" parent="UI/MainMenu/CenterContainer/VBoxContainer" unique_id=111111003]
+[node name="StartMultiplayerButton" type="Button" parent="UI/MainMenu/CenterContainer/MenuButtons" unique_id=111111003]
 layout_mode = 2
-text = "Start Multiplayer"
+text = "Start Multiplayer (local)"
+
+[node name="StartServerButton" type="Button" parent="UI/MainMenu/CenterContainer/MenuButtons" unique_id=111111005]
+layout_mode = 2
+text = "Start as Server"
+
+[node name="ConnectClientButton" type="Button" parent="UI/MainMenu/CenterContainer/MenuButtons" unique_id=111111006]
+layout_mode = 2
+text = "Connect as Client"
+
+[node name="IpLineEdit" type="LineEdit" parent="UI/MainMenu/CenterContainer/MenuButtons" unique_id=111111007]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+placeholder_text = "Server IP (default: 127.0.0.1)"
+
+[node name="ConnectButton" type="Button" parent="UI/MainMenu/CenterContainer/MenuButtons" unique_id=111111008]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+text = "Connect"
+
+[node name="OnlineStatusLabel" type="Label" parent="UI/MainMenu/CenterContainer/MenuButtons" unique_id=111111009]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+autowrap_mode = 3
 
 [node name="ScoreLabel" type="Label" parent="UI" unique_id=250573703]
 unique_name_in_owner = true
@@ -109,6 +134,9 @@ offset_bottom = -14.0
 theme_override_font_sizes/font_size = 50
 text = "0"
 
-[connection signal="pressed" from="UI/MainMenu/CenterContainer/VBoxContainer/StartButton" to="." method="_on_start_button_pressed"]
-[connection signal="pressed" from="UI/MainMenu/CenterContainer/VBoxContainer/StartSeqButton" to="." method="_on_start_seq_button_pressed"]
-[connection signal="pressed" from="UI/MainMenu/CenterContainer/VBoxContainer/StartMultiplayerButton" to="." method="_on_start_multiplayer_button_pressed"]
+[connection signal="pressed" from="UI/MainMenu/CenterContainer/MenuButtons/StartButton" to="." method="_on_start_button_pressed"]
+[connection signal="pressed" from="UI/MainMenu/CenterContainer/MenuButtons/StartSeqButton" to="." method="_on_start_seq_button_pressed"]
+[connection signal="pressed" from="UI/MainMenu/CenterContainer/MenuButtons/StartMultiplayerButton" to="." method="_on_start_multiplayer_button_pressed"]
+[connection signal="pressed" from="UI/MainMenu/CenterContainer/MenuButtons/StartServerButton" to="." method="_on_start_server_button_pressed"]
+[connection signal="pressed" from="UI/MainMenu/CenterContainer/MenuButtons/ConnectClientButton" to="." method="_on_connect_client_button_pressed"]
+[connection signal="pressed" from="UI/MainMenu/CenterContainer/MenuButtons/ConnectButton" to="." method="_on_connect_button_pressed"]

@@ -14,8 +14,11 @@ signal expired
 	{ "action": "ui_right", "texture": preload("res://Textures/right_arrow.tres") },
 ]
 @export var auto_free: bool = true
-## 0 = keyboard, 1 = joypad
 @export var player_id: int = 0
+## 0 = keyboard, 1 = joypad, -1 = ghost (no input)
+@export var input_device: int = 0
+## Non-zero value seeds the arrow selection for deterministic sequences.
+@export var rng_seed: int = 0
 
 var _selected_arrow: Dictionary
 var _started: bool = false
@@ -25,13 +28,17 @@ var _started: bool = false
 
 
 func _ready() -> void:
-	_selected_arrow = arrows.pick_random()
+	var rng := RandomNumberGenerator.new()
+	if rng_seed != 0:
+		rng.seed = rng_seed
+	else:
+		rng.randomize()
+	_selected_arrow = arrows[rng.randi() % arrows.size()]
 	_arrow_rect.texture = _selected_arrow.texture
 	_dead_timer.timeout.connect(_on_dead_timer_timeout)
 	_setup()
 
 
-## Override to connect subclass-specific timers and perform one-time setup.
 func _setup() -> void:
 	pass
 
@@ -41,7 +48,6 @@ func start() -> void:
 	_on_started()
 
 
-## Override to begin the button's lifecycle (start timers, tweens, etc.).
 func _on_started() -> void:
 	pass
 
@@ -49,9 +55,11 @@ func _on_started() -> void:
 func _input(event: InputEvent) -> void:
 	if not _started:
 		return
-	if player_id == 0 and not event is InputEventKey:
+	if input_device == -1:
 		return
-	if player_id == 1 and not event is InputEventJoypadButton:
+	if input_device == 0 and not event is InputEventKey:
+		return
+	if input_device == 1 and not event is InputEventJoypadButton:
 		return
 	for arrow in arrows:
 		if event.is_action_pressed(arrow.action):
@@ -62,12 +70,10 @@ func _input(event: InputEvent) -> void:
 			return
 
 
-## Called when any mapped arrow key is pressed. Override to handle hit/miss logic.
 func _on_arrow_pressed(_action: String) -> void:
 	pass
 
 
-## Called when any mapped arrow key is released. Override for hold detection.
 func _on_arrow_released(_action: String) -> void:
 	pass
 
